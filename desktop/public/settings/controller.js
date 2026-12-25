@@ -1,0 +1,493 @@
+// Settings controller: whitelisted form -> config patch mapping and settings actions.
+// All network calls go through injected postJson/getJson; never performs real model calls itself.
+
+import { DEFAULT_AUTO_NEXT_DELAY_SEC } from '../auto-switch.js';
+import { normalizeRotation } from '../paper-image.js';
+import {
+  DEEPSEEK_OFFICIAL_BASE,
+  isDeepSeekOfficialBase,
+} from '../shared/execution-plan.js';
+
+export function buildProviderPatch(values = {}) {
+  let providerPatch;
+  if (values.active === 'google') {
+    const googleModels = {
+      decision: String(values.googleModels?.decision || ''),
+      review: String(values.googleModels?.review || ''),
+      carbon: String(values.googleModels?.carbon || ''),
+    };
+    providerPatch = {
+      active: 'google',
+      googleModels,
+      ...(values.googleApiKey ? { googleApiKey: values.googleApiKey } : {}),
+    };
+  } else {
+    const isDsSelected =
+      Boolean(values.active) &&
+      values.active !== '__new_custom__' &&
+      isDeepSeekOfficialBase(values.active);
+    const base = isDsSelected
+      ? String(values.active)
+      : String(values.customBase || values.active || '').trim();
+    const name =
+      String(values.customName || '').trim() ||
+      (isDsSelected
+        ? values.active === DEEPSEEK_OFFICIAL_BASE
+          ? 'DeepSeek 官方'
+          : 'DeepSeek（旧 /v1）'
+        : '');
+
+    const customModels = {
+      decision: String(values.customModels?.decision || '').trim(),
+      review: String(values.customModels?.review || '').trim(),
+      carbon: String(values.customModels?.carbon || '').trim(),
+    };
+    const singleId = isDsSelected
+      ? String(
+          values.deepSeekModel ||
+            values.customSingleModel ||
+            customModels.review ||
+            '',
+        ).trim()
+      : String(values.customSingleModel || '').trim();
+
+    let models = customModels;
+    let singleModel;
+    let settingsMode;
+    if (values.singleModel === true) {
+      const m =
+        singleId ||
+        customModels.review ||
+        customModels.decision ||
+        customModels.carbon;
+      models = { decision: m, review: m, carbon: m };
+      singleModel = true;
+      settingsMode = values.settingsMode === 'advanced' ? 'advanced' : 'simple';
+    } else if (values.settingsMode === 'simple' && singleId) {
+      models = { decision: singleId, review: singleId, carbon: singleId };
+      singleModel = true;
+      settingsMode = 'simple';
+    } else if (values.settingsMode === 'advanced') {
+      settingsMode = 'advanced';
+    }
+
+    providerPatch = {
+      upsertCustomProfile: {
+        name,
+        base,
+        models,
+        ...(singleModel !== undefined ? { singleModel } : {}),
+        ...(settingsMode ? { settingsMode } : {}),
+      },
+      ...(values.customApiKey ? { customApiKey: values.customApiKey } : {}),
+      activateCustom: true,
+    };
+  }
+  return {
+    provider: providerPatch,
+    network: { proxyUrl: String(values.proxyUrl || '') },
+  };
+}
+
+export function buildPolicyPatch(values = {}) {
+  return {
+    grading: {
+      mode: values.mode,
+      concurrency: Number(values.concurrency),
+      threshold: Number(values.threshold),
+      reviewThreshold: Number(values.reviewThreshold),
+      pointComparisonEnabled: Boolean(values.pointComparisonEnabled),
+      compareAll: Boolean(values.compareAll),
+    },
+    scanner: {
+      cropPadding: Number(values.cropPadding),
+    },
+  };
+}
+
+export function buildScannerPatch(values = {}) {
+  const folderPath = String(values.folderPath || '').trim();
+  const rawDelayVal = String(values.autoNextDelaySec ?? '').trim();
+  return {
+    ...(folderPath ? {} : { folderPath: '' }),
+    sortOrder: values.sortOrder,
+    rotation: normalizeRotation(values.rotation),
+    autoWatch: Boolean(values.autoWatch),
+    autoGradeOnOpen: Boolean(values.autoGradeOnOpen),
+    autoNextAfterGrade: Boolean(values.autoNextAfterGrade),
+    autoNextDelaySec:
+      rawDelayVal === '' ? DEFAULT_AUTO_NEXT_DELAY_SEC : Number(rawDelayVal),
+    autoNextPauseOnUnresolved: Boolean(values.autoNextPauseOnUnresolved),
+  };
+}
+
+export function createSettingsController({
+  configClient,
+  view,
+  getElement,
+  postJson,
+  getJson,
+  hooks = {},
+} = {}) {
+  if (!configClient || !view)
+    throw new Error('createSettingsController requires configClient and view');
+
+  function render() {
+    view.renderForm(configClient.get());
+  }
+
+  let whaleTimer = null;
+
+  function onProviderSelectChange() {
+    view.setWhaleVisible?.(false);
+    view.renderProviderFields(configClient.get());
+  }
+
+  async function importEnvFile(file) {
+    if (!file) return { ok: false, reason: 'no_file' };
+    try {
+      const text = await file.text();
+      const res = await postJson('/api/provider/import-env', { text });
+      configClient.acceptPublicConfig(res, {
+        nested: true,
+        source: 'import-env',
+      });
+      render();
+      hooks.updateAppStatusBadge?.();
+      view.setProviderLog(
+        `已成功导入密钥（${res.fingerprint}）${res.multiKeyFallback ? '\n提示：从多字段 .env 中自动提取了 DECISIONS_API_KEY。' : ''}`,
+      );
+      return { ok: true, response: res };
+    } catch (err) {
+      hooks.alert?.(`导入 .env 失败：${err.message}`);
+      return { ok: false, error: err };
+    }
+  }
+
+  async function clearGoogleKey() {
+    await configClient.patch({ provider: { clearGoogleKey: true } });
+    render();
+    hooks.updateAppStatusBadge?.();
+  }
+
+  async function fetchCustomModels() {
+    const base = getElement('cfgCustomBase')?.value ?? '';
+    const apiKey = getElement('cfgCustomKey')?.value ?? '';
+    try {
+      const res = await postJson('/api/provider/models', { base, apiKey });
+      const models = Array.isArray(res.models) ? res.models : [];
+      view.renderModelDatalist(models);
+      view.setProviderLog(
+        `已获取 ${models.length} 个模型，可在输入框中选择视觉模型 ID。`,
+      );
+      return { ok: true, models };
+    } catch (err) {
+      hooks.alert?.(err.message);
+      return { ok: false, error: err };
+    }
+  }
+
+  async function saveProvider() {
+    try {
+      const patch = buildProviderPatch(view.readProviderFormValues());
+      await configClient.patch(patch);
+      render();
+      hooks.updateAppStatusBadge?.();
+      const plan = configClient.get()?.executionPlan;
+      const extra =
+        plan?.isSingleModel && plan?.badgeLines?.length
+          ? `\n已按单模型保存：${plan.badgeLines.join(' ｜ ')}`
+          : '';
+      view.setProviderLog('模型配置已保存并启用。' + extra);
+      return { ok: true };
+    } catch (err) {
+      hooks.alert?.(`保存失败：${err.message}`);
+      return { ok: false, error: err };
+    }
+  }
+
+  async function useSingleModelOnly() {
+    try {
+      const values = view.readProviderFormValues();
+      const isDsSelected =
+        Boolean(values.active) &&
+        values.active !== '__new_custom__' &&
+        isDeepSeekOfficialBase(values.active);
+      const m =
+        (isDsSelected
+          ? values.deepSeekModel || values.customSingleModel
+          : values.customSingleModel ||
+            values.customModels.review ||
+            values.customModels.decision ||
+            values.customModels.carbon) || '';
+      if (!String(m).trim()) {
+        hooks.alert?.('请先填写一个模型 ID，再点击「仅用此模型」。');
+        return { ok: false, reason: 'empty_model' };
+      }
+      const nextValues = {
+        ...values,
+        customSingleModel: m,
+        deepSeekModel: m,
+        customModels: { decision: m, review: m, carbon: m },
+        singleModel: true,
+      };
+      const patch = buildProviderPatch(nextValues);
+      await configClient.patch(patch);
+      render();
+      hooks.updateAppStatusBadge?.();
+      view.setProviderLog(
+        `已明确固定为单模型（${m}）：每页 / 每题只调用一次主评模型，不启动额外复核或终审。`,
+      );
+      return { ok: true, model: m };
+    } catch (err) {
+      hooks.alert?.(`设置失败：${err.message}`);
+      return { ok: false, error: err };
+    }
+  }
+
+  async function testProvider() {
+    view.setWhaleVisible?.(false);
+    view.setProviderLog(
+      '正在用程序生成的随机短码小图测试（验证鉴权、看图与 JSON 输出；不使用学生试卷，会产生少量 Token 用量）…',
+    );
+    try {
+      const values = view.readProviderFormValues();
+      let target;
+      if (values.active === 'google') {
+        target = {
+          kind: 'google',
+          models: values.googleModels,
+          ...(values.googleApiKey ? { apiKey: values.googleApiKey } : {}),
+        };
+      } else {
+        const isDsSelected =
+          values.active !== '__new_custom__' &&
+          isDeepSeekOfficialBase(values.active);
+        const base = isDsSelected ? values.active : values.customBase;
+        const isSimple = values.settingsMode === 'simple';
+        const singleId = isDsSelected
+          ? values.deepSeekModel || values.customSingleModel
+          : values.customSingleModel;
+        const modelsList =
+          isSimple && singleId
+            ? [singleId]
+            : Object.values(values.customModels).filter(Boolean);
+        target = {
+          kind: 'custom',
+          base,
+          modelsList: modelsList.length
+            ? modelsList
+            : [singleId || 'deepseek-flash'],
+          ...(values.customApiKey ? { apiKey: values.customApiKey } : {}),
+        };
+      }
+      const res = await postJson('/api/provider/test', {
+        vision: true,
+        target,
+      });
+      view.setProviderLog((res.lines || []).join('\n'));
+      if (res.config) {
+        configClient.acceptPublicConfig(res.config, {
+          source: 'provider-test',
+        });
+      }
+      view.setTestStatus?.(
+        res.ok
+          ? '✓ 连接与看图测试通过'
+          : res.mode === 'vision'
+            ? '读图测试未全部通过（详情见下方）'
+            : '测试完成',
+        Boolean(res.ok),
+      );
+      view.setWhaleVisible?.(Boolean(res.deepseekProbePassed));
+      hooks.updateAppStatusBadge?.();
+      return { ok: res.ok !== false, response: res };
+    } catch (err) {
+      view.setProviderLog(`测试失败：${err.message}`);
+      view.setTestStatus?.('测试请求失败：' + err.message, false);
+      return { ok: false, error: err };
+    }
+  }
+
+  function whaleTailClick() {
+    // Purely local easter egg: never re-runs a model request, never steals focus.
+    const whale = getElement('whaleTailEgg');
+    if (!whale || whale.hidden) return { ok: false };
+    const note = getElement('whaleTailNote');
+    whale.classList?.remove?.('whale-flip');
+    // Restart CSS animation cleanly where supported.
+    if (typeof whale.classList?.add === 'function') {
+      whale.classList.add('whale-flip');
+    }
+    if (note) {
+      note.textContent = '看得见。最后一排也看得见。';
+      note.hidden = false;
+    }
+    if (whaleTimer !== null) clearTimeout(whaleTimer);
+    whaleTimer = setTimeout(() => {
+      whale.classList?.remove?.('whale-flip');
+      whaleTimer = null;
+    }, 1600);
+    whaleTimer?.unref?.();
+    return { ok: true };
+  }
+
+  async function savePolicy() {
+    try {
+      const patch = buildPolicyPatch(view.readPolicyFormValues());
+      await configClient.patch(patch);
+      render();
+      hooks.setStatus?.('评分与切题设置已保存。', 'ok');
+      return { ok: true };
+    } catch (err) {
+      hooks.alert?.(err.message);
+      return { ok: false, error: err };
+    }
+  }
+
+  function pickFolder() {
+    return hooks.pickFolderViaDialog?.({ autoOpenFirst: false });
+  }
+
+  async function checkFolder() {
+    const p = String(getElement('cfgFolderPath')?.value || '').trim();
+    const sort = getElement('cfgSortOrder')?.value || 'name-asc';
+    if (!p) {
+      view.setFolderDiag('请先输入或浏览选择扫描仪输出文件夹路径。');
+      return { ok: false, reason: 'empty_path' };
+    }
+    try {
+      const listing = await getJson(
+        `/api/folder/files?path=${encodeURIComponent(p)}&sort=${encodeURIComponent(sort)}`,
+      );
+      if (listing.missing) {
+        view.setFolderDiag(`检测失败：${listing.error || '目录不可访问'}`);
+      } else {
+        const lines = [
+          `检测成功：${listing.displayPath}`,
+          `发现高清图片：${listing.totalCount} 张`,
+        ];
+        if (listing.unsupportedCount > 0) {
+          lines.push(
+            `提示：另发现 ${listing.unsupportedCount} 个 TIFF / PDF 文件（请将扫描仪输出格式设为 JPG/PNG）`,
+          );
+        }
+        if (listing.files?.[0])
+          lines.push(`首张文件：${listing.files[0].name}`);
+        view.setFolderDiag(lines.join('\n'));
+      }
+      return { ok: !listing.missing, listing };
+    } catch (err) {
+      view.setFolderDiag(`检测失败：${err.message}`);
+      return { ok: false, error: err };
+    }
+  }
+
+  function toggleAutoNextOptionsRow() {
+    const checked = Boolean(getElement('cfgAutoNextAfterGrade')?.checked);
+    view.setAutoNextOptionsDisabled(!checked);
+  }
+
+  async function saveFolderSettings() {
+    try {
+      const values = view.readFolderFormValues();
+      const scannerPatch = buildScannerPatch(values);
+      if (values.folderPath) {
+        await postJson('/api/folder/select', {
+          folderPath: values.folderPath,
+          sortOrder: values.sortOrder,
+        });
+      }
+      await configClient.patch({ scanner: scannerPatch });
+      if (!scannerPatch.autoNextAfterGrade) {
+        hooks.cancelAutoNext?.({ silent: true });
+      }
+      render();
+      hooks.renderPaperMetaStrip?.();
+      await hooks.refreshFolderFiles?.({
+        silent: false,
+        autoOpenFirst: Boolean(hooks.isSourceKindNone?.()),
+      });
+      hooks.setStatus?.('扫描文件夹与识别设置已保存。', 'ok');
+      return { ok: true };
+    } catch (err) {
+      hooks.alert?.(`保存失败：${err.message}`);
+      return { ok: false, error: err };
+    }
+  }
+
+  function bindEvents({ getElement: getEl = getElement } = {}) {
+    const removers = [];
+    const on = (el, ev, fn) => {
+      if (!el) return;
+      el.addEventListener(ev, fn);
+      removers.push(() => el.removeEventListener?.(ev, fn));
+    };
+
+    on(getEl('cfgProviderActive'), 'change', () => onProviderSelectChange());
+    on(getEl('cfgEnvFile'), 'change', (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      return importEnvFile(file);
+    });
+    on(getEl('btnClearGoogleKey'), 'click', () => clearGoogleKey());
+    on(getEl('btnFetchCustomModels'), 'click', () => fetchCustomModels());
+    on(getEl('btnUseSingleModel'), 'click', () => useSingleModelOnly());
+    on(getEl('btnSaveProvider'), 'click', () => saveProvider());
+    on(getEl('btnTestProvider'), 'click', () => testProvider());
+    on(getEl('whaleTailEgg'), 'click', () => whaleTailClick());
+    on(getEl('cfgAdvancedFold'), 'toggle', () =>
+      view.syncAdvancedFoldToggle?.(),
+    );
+    for (const id of [
+      'cfgCustomSingleModel',
+      'cfgDeepSeekModel',
+      'cfgCustomDecision',
+      'cfgCustomReview',
+      'cfgCustomCarbon',
+      'cfgGoogleDecision',
+      'cfgGoogleReview',
+      'cfgGoogleCarbon',
+      'cfgCustomKey',
+      'cfgCustomBase',
+    ]) {
+      on(getEl(id), 'input', () => view.refreshPreviewFromForm?.());
+      on(getEl(id), 'change', () => view.refreshPreviewFromForm?.());
+    }
+    on(getEl('btnSavePolicy'), 'click', () => savePolicy());
+    on(getEl('btnSettingsPickFolder'), 'click', () => pickFolder());
+    on(getEl('btnCheckFolder'), 'click', () => checkFolder());
+    on(getEl('cfgAutoNextAfterGrade'), 'change', () =>
+      toggleAutoNextOptionsRow(),
+    );
+    on(getEl('btnSaveFolderSettings'), 'click', () => saveFolderSettings());
+
+    return {
+      dispose() {
+        for (const remove of removers.splice(0)) remove();
+        if (whaleTimer !== null) {
+          clearTimeout(whaleTimer);
+          whaleTimer = null;
+        }
+      },
+    };
+  }
+
+  return {
+    render,
+    onProviderSelectChange,
+    importEnvFile,
+    clearGoogleKey,
+    fetchCustomModels,
+    saveProvider,
+    useSingleModelOnly,
+    testProvider,
+    whaleTailClick,
+    savePolicy,
+    pickFolder,
+    checkFolder,
+    toggleAutoNextOptionsRow,
+    saveFolderSettings,
+    bindEvents,
+  };
+}

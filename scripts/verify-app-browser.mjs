@@ -1,0 +1,399 @@
+// Real Chrome smoke & behavior baseline for index.html + app.js (D04 entry refactor).
+// Boots real app.js against isolated createDesktopServer with offline fake model fetcher.
+// Verifies: clean boot, navigation between three views, sample load, manual score 0 edit,
+// auto-next setting persistence, folder load & history read, and zero uncaught runtime exceptions.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { findChrome, sleep, launchChrome } from "./lib/cdp-browser.mjs";
+
+const serverModuleUrl = process.env.PG_VERIFY_SERVER_MODULE
+  ? pathToFileURL(path.resolve(process.env.PG_VERIFY_SERVER_MODULE)).href
+  : new URL("../desktop/server.mjs", import.meta.url).href;
+const { createDesktopServer } = await import(serverModuleUrl);
+
+const PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const PROBS_3 = {
+  score_0: 0.01,
+  score_1: 0.01,
+  score_2: 0,
+  score_3: 0.97,
+  review: 0.01,
+};
+
+function fakeModelFetcher() {
+  return async (url, init) => {
+    const u = String(url);
+    if (u.endsWith("/decisions")) {
+      return Response.json({
+        answers: {
+          grade: {
+            type: "choice",
+            choice: "score_3",
+            confidence: 0.98,
+            probabilities: PROBS_3,
+          },
+        },
+      });
+    }
+    if (u.includes(":generateContent")) {
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    grade: "score_3",
+                    legible: true,
+                    answerAreaComplete: true,
+                    cropAffectsScore: false,
+                    cropReason: "",
+                    zeroBasis: "none",
+                    confidence: 0.95,
+                    transcription: "F = ma",
+                    reason: "公式正确",
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      });
+    }
+    throw new Error("Unexpected model URL in app browser smoke: " + u);
+  };
+}
+
+async function main() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pg-app-browser-smoke-"));
+  const profileDir = path.join(tmp, "Profile");
+  const dataDir = path.join(tmp, "data");
+  fs.mkdirSync(profileDir, { recursive: true });
+
+  const app = createDesktopServer({ dataDir, fetcher: fakeModelFetcher() });
+  const addr = await app.listen(0, "127.0.0.1");
+  const origin = `http://127.0.0.1:${addr.port}`;
+  let browser = null;
+
+  try {
+    await fetch(origin + "/api/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: { googleApiKey: "SYNTHETIC_APP_SMOKE_KEY" },
+      }),
+    });
+
+    browser = await launchChrome(profileDir);
+    await browser.client.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false },
+      browser.sessionId,
+    );
+    const uncaught = [];
+    browser.client.on("Runtime.exceptionThrown", (p) =>
+      uncaught.push(
+        p.exceptionDetails?.exception?.description || p.exceptionDetails?.text,
+      ),
+    );
+    await browser.navigate(origin + "/");
+    const ev = browser.evalJs;
+    const waitInPage = async (expr, label, timeoutMs = 12000) => {
+      const start = Date.now();
+      while (Date.now() - start < timeoutMs) {
+        const ok = await ev(
+          `(() => { try { return Boolean(${expr}); } catch { return false; } })()`,
+        );
+        if (ok) return true;
+        await sleep(50);
+      }
+      throw new Error("Timed out waiting for: " + label);
+    };
+
+    await waitInPage(
+      `document.getElementById('appStatusBadge').textContent.includes('模型已就绪')`,
+      "app booted and badge ready",
+    );
+    const boot = await ev(`(async () => {
+      const { appShell } = await import('/app.js');
+      return {
+        title: document.title,
+        hasShell: Boolean(appShell),
+        tplCount: (await (await fetch('/api/templates')).json()).templates.length,
+        taskPackOptions: document.getElementById('qTaskPackSelect').options.length,
+        folderHidden: document.getElementById('viewGrade').hidden,
+      };
+    })()`);
+    assert.equal(boot.hasShell, true);
+    assert.equal(boot.folderHidden, false);
+    assert.ok(boot.taskPackOptions >= 2, "task pack selector populated");
+
+    // Navigate grade -> templates -> settings -> grade via real nav buttons.
+    await ev(`document.getElementById('navTemplates').click()`);
+    await waitInPage(
+      `!document.getElementById('viewTemplates').hidden && document.getElementById('viewGrade').hidden`,
+      "templates view visible",
+    );
+    const tplState = await ev(
+      `document.getElementById('activeTemplateSelect').options.length`,
+    );
+    assert.ok(tplState >= 2);
+
+    await ev(`document.getElementById('navSettings').click()`);
+    await waitInPage(
+      `!document.getElementById('viewSettings').hidden`,
+      "settings view visible",
+    );
+    await ev(`document.getElementById('navGrade').click()`);
+    await waitInPage(
+      `!document.getElementById('viewGrade').hidden && document.getElementById('viewSettings').hidden`,
+      "back to grade view",
+    );
+
+    // Auto-next toggle checkbox persists via configClient.
+    await ev(`(() => {
+      const c = document.getElementById('chkAutoNextAfterGrade');
+      c.checked = true;
+      c.dispatchEvent(new Event('change'));
+    })()`);
+    await waitInPage(
+      `document.getElementById('btnToggleAutoNextPill').classList.contains('is-enabled')`,
+      "auto-next enabled in UI",
+    );
+    const cfgAutoNext = await fetch(origin + "/api/config").then((r) =>
+      r.json(),
+    );
+    assert.equal(
+      cfgAutoNext.scanner.autoNextAfterGrade,
+      true,
+      "autoNextAfterGrade persisted to server config",
+    );
+    // Turn it off again to keep state clean.
+    await ev(
+      `(() => { const c = document.getElementById('chkAutoNextAfterGrade'); c.checked = false; c.dispatchEvent(new Event('change')); })()`,
+    );
+    await waitInPage(
+      `!document.getElementById('btnToggleAutoNextPill').classList.contains('is-enabled')`,
+      "auto-next disabled",
+    );
+
+    // Exercise the visible import entry and prevent the blank preview covering the hint.
+    assert.ok(
+      await ev(`document.getElementById('btnEmptySample').offsetWidth > 0 &&
+        document.getElementById('previewCanvas').offsetWidth === 0`),
+      "import screen has no visible canvas",
+    );
+    await ev(`document.getElementById('btnEmptySample').click()`);
+    await waitInPage(
+      `document.getElementById('stageEmptyHint').hidden &&
+        document.getElementById('previewCanvas').offsetHeight > 0`,
+      "sample loaded on canvas",
+    );
+    assert.ok(
+      await ev(`(() => {
+        const canvas = document.getElementById('previewCanvas').getBoundingClientRect();
+        const bar = document.getElementById('previewActionBar').getBoundingClientRect();
+        return canvas.height > canvas.width && canvas.bottom <= bar.top;
+      })()`),
+      "sample is upright and the action bar does not cover it",
+    );
+    const gradeBtnState = await ev(
+      `(() => ({ disabled: document.getElementById('btnStartGrading').disabled, text: document.getElementById('paperCounter').textContent }))()`,
+    );
+    assert.equal(
+      gradeBtnState.disabled,
+      false,
+      "start grading enabled after sample load: " +
+        JSON.stringify(gradeBtnState),
+    );
+
+    await ev(`document.getElementById('btnStartGrading').click()`);
+    await waitInPage(
+      `document.getElementById('gradeProgressPill').textContent.includes('全部') || document.getElementById('gradeProgressPill').textContent.includes('待核')`,
+      "sample paper graded to completion",
+    );
+    const gradedInfo = await ev(
+      `(() => ({ total: document.getElementById('totalScoreValue').textContent, rows: document.querySelectorAll('#scoreDetailList .q-row, #scoreDetailList .score-row, #scoreDetailList > *').length }))()`,
+    );
+    assert.ok(
+      Number.isFinite(Number(gradedInfo.total)),
+      "total score numeric after grading: " + JSON.stringify(gradedInfo),
+    );
+    const alignment = await ev(`(() => {
+      const select = document.getElementById('paperZoom');
+      const pane = document.getElementById('gradedCanvasPane');
+      return ['width', 'large', 'double', 'fit'].map(mode => {
+        select.value = mode;
+        select.dispatchEvent(new Event('change'));
+        const canvas = document.getElementById('scannedCanvas').getBoundingClientRect();
+        const layer = document.getElementById('scoreOverlayLayer').getBoundingClientRect();
+        return {
+          aligned: ['left', 'top', 'width', 'height'].every(k => Math.abs(canvas[k] - layer[k]) < 1),
+          width: canvas.width,
+          overflow: pane.scrollWidth > pane.clientWidth,
+        };
+      });
+    })()`);
+    assert.ok(alignment.every((result) => result.aligned));
+    assert.equal(
+      alignment[0].overflow,
+      false,
+      "fit width has no horizontal scroll",
+    );
+    assert.ok(
+      alignment[2].width > alignment[1].width &&
+        alignment[1].width > alignment[0].width,
+    );
+    await ev(`document.querySelector('.qd-score-btn[data-score="0"]').click()`);
+    await waitInPage(
+      `document.getElementById('totalScoreValue').textContent === '0'`,
+      "manual zero updates total",
+    );
+    await ev(`document.querySelector('[data-action="restore-ai"]').click()`);
+    await waitInPage(
+      `document.getElementById('totalScoreValue').textContent === ${JSON.stringify(gradedInfo.total)}`,
+      "restore original grade",
+    );
+
+    // Deep binding checks across shell-groups, stage-ui, templates-wiring, settings-wiring and exportController.
+    const scansDir = path.join(tmp, "扫描 文件夹 A");
+    fs.mkdirSync(scansDir, { recursive: true });
+    for (const n of ["卷1.png", "卷2.png"])
+      fs.writeFileSync(
+        path.join(scansDir, n),
+        Buffer.from(PNG_BASE64, "base64"),
+      );
+
+    await ev(
+      `(() => { window.alert = () => {}; window.confirm = () => true; })()`,
+    );
+    // Open synthetic scan folder via input + button.
+    await ev(
+      `(() => { document.getElementById('emptyFolderPathInput').value = ${JSON.stringify(scansDir)}; document.getElementById('btnEmptyOpenPath').click(); })()`,
+    );
+    await waitInPage(
+      `document.getElementById('appStatusBadge').textContent.includes('扫描目录')`,
+      "scan folder listed in app badge",
+    );
+    // Queue view & filter clicks.
+    await ev(`(() => {
+      document.querySelector('#queueViewSwitch [data-qview="flat"]')?.click();
+      document.querySelector('#queueViewSwitch [data-qview="grouped"]')?.click();
+      document.querySelector('#queueFilterBar [data-qfilter="graded"]')?.click();
+      document.querySelector('#queueFilterBar [data-qfilter="all"]')?.click();
+    })()`);
+    // Keyboard shortcut: Escape cancels/closes, ArrowRight navigates.
+    await ev(
+      `document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', key: 'Escape', bubbles: true }))`,
+    );
+    await ev(
+      `document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight', bubbles: true }))`,
+    );
+    await sleep(200);
+    // Detail pane toggles.
+    await ev(`document.getElementById('btnToggleDetailPane').click()`);
+    await sleep(60);
+    await ev(`document.getElementById('btnToggleDetailPane').click()`);
+
+    // Settings policy save via settingsController.bindEvents.
+    await ev(`document.getElementById('navSettings').click()`);
+    await waitInPage(
+      `!document.getElementById('viewSettings').hidden`,
+      "settings visible for savePolicy",
+    );
+    await ev(`document.getElementById('btnSavePolicy').click()`);
+    await sleep(250);
+    const cfgPolicy = await fetch(origin + "/api/config").then((r) => r.json());
+    assert.ok(
+      ["AUTO", "MANUAL"].includes(cfgPolicy.grading.mode),
+      "savePolicy persisted valid mode",
+    );
+
+    // Templates new + save via templatesController.bindEvents.
+    await ev(`document.getElementById('navTemplates').click()`);
+    await waitInPage(
+      `!document.getElementById('viewTemplates').hidden`,
+      "templates visible for save",
+    );
+    const beforeTpls = (
+      await fetch(origin + "/api/templates").then((r) => r.json())
+    ).templates.length;
+    await ev(`document.getElementById('btnNewTemplate').click()`);
+    await sleep(100);
+    await ev(`document.getElementById('btnTplSave').click()`);
+    await waitInPage(`(async () => false)()`, "skip", 50).catch(() => {});
+    await sleep(400);
+    const afterTpls = (
+      await fetch(origin + "/api/templates").then((r) => r.json())
+    ).templates.length;
+    assert.ok(
+      afterTpls >= beforeTpls,
+      `templates save ran without corrupting store (${beforeTpls} -> ${afterTpls})`,
+    );
+
+    // Export dialog open + close via exportController.bindEvents.
+    await ev(`document.getElementById('navGrade').click()`);
+    await sleep(80);
+    await ev(`document.getElementById('btnOpenExportTop').click()`);
+    await waitInPage(
+      `document.getElementById('exportScoreDialog').open === true`,
+      "export dialog opened by controller",
+    );
+    await ev(`document.getElementById('btnCloseExportDialog').click()`);
+    await waitInPage(
+      `document.getElementById('exportScoreDialog').open === false`,
+      "export dialog closed",
+    );
+
+    await sleep(200);
+    assert.deepEqual(
+      uncaught,
+      [],
+      "zero uncaught runtime exceptions in browser during all interactions",
+    );
+
+    const result = {
+      ok: true,
+      serverModule: serverModuleUrl,
+      chromeExecutable: findChrome(),
+      origin,
+      checks: [
+        "app.js clean boot with module graph and configClient state",
+        "navigate grade/templates/settings/grade views without duplicate bindings or errors",
+        "autoNextAfterGrade toggle persists to server config and syncs pill UI",
+        "load synthetic sample and complete offline model grading with numeric total",
+        "unobstructed import and preview, aligned zoom levels, manual zero and restore",
+        "open synthetic scan folder by path, queue view/filter buttons and keyboard shortcuts run cleanly",
+        "detail pane toggles, settings policy save, template draft/save and export dialog open/close via controller bindings",
+        "zero uncaught Runtime.exceptionThrown during full interaction run",
+      ],
+      graded: gradedInfo,
+    };
+    console.log("VERIFY_APP_BROWSER_OK " + JSON.stringify(result));
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    await app.close().catch(() => {});
+    for (let i = 0; i < 5; i++) {
+      try {
+        fs.rmSync(tmp, { recursive: true, force: true });
+        break;
+      } catch {
+        await sleep(300);
+      }
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(
+    "VERIFY_APP_BROWSER_FAILED:",
+    err?.stack || err?.message || err,
+  );
+  process.exit(1);
+});

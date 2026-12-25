@@ -1,0 +1,11 @@
+{
+  "defaultVersion": "22.24.0",
+  "versions": {
+    "22.24.0": {
+      "archiveName": "node-v22.24.0-win-x64.zip",
+      "arch": "win-x64",
+      "sha256": "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366",
+      "downloadUrl": "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip"
+    }
+  }
+}

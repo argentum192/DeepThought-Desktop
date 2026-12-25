@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Runtime user data and secrets (never commit)
+desktop/data/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crx
+
+# Local build and release artifacts
+build/
+release/
+
+# Agent / workspace scratch data
+.workbuddy/
+
+# Cloud sync and OS metadata
+.SynologyWorkingDirectory/
+@eaDir/
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Local audit and QA binaries kept on disk only (remove these two lines to publish them)
+docs/RELEASE-READINESS-AUDIT-*.md
+docs/SkyLive人工测评工具包.zip
+
+# Legacy Chrome-extension preview images (superseded by docs/images/)
+docs/panel-preview.jpg
+docs/point-comparison-preview.jpg
+docs/precedent-preview.jpg

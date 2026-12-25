@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="brand" viewBox="0 0 28 28">
+    <g fill="none" stroke="#64748b" stroke-opacity="0.78" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="10" y="3" width="15" height="15"/>
+      <path d="M3 10L10 3M18 10L25 3M18 25L25 18M3 25L10 18M10 3L12 9M25 3L19 9M25 18L19 16M10 18L12 16"/>
+    </g>
+    <g fill="none" stroke="#2563eb" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="12" y="9" width="7" height="7"/>
+      <rect x="9" y="12" width="7" height="7"/>
+      <path d="M9 12L12 9M16 12L19 9M16 19L19 16M9 19L12 16"/>
+    </g>
+    <g fill="none" stroke="#0f172a" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="10" width="15" height="15"/>
+      <path d="M3 10L9 12M18 10L16 12M18 25L16 19M3 25L9 19"/>
+    </g>
+  </symbol>
+  <symbol id="desk" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+    <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+  </symbol>
+  <symbol id="list" viewBox="0 0 24 24">
+    <rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="m7 9 1 1 2-2m3 1h4M7 15l1 1 2-2m3 1h4"/>
+  </symbol>
+  <symbol id="template" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M3 9h18M10 9v12"/>
+  </symbol>
+  <symbol id="settings" viewBox="0 0 24 24">
+    <path d="M10 2h4l.7 2.5 1.9 1.1 2.5-.6 2 3.5-1.8 1.9v3.2l1.8 1.9-2 3.5-2.5-.6-1.9 1.1L14 22h-4l-.7-2.5-1.9-1.1-2.5.6-2-3.5 1.8-1.9v-3.2L2.9 8.5l2-3.5 2.5.6 1.9-1.1Z"/><circle cx="12" cy="12" r="3.5"/>
+  </symbol>
+  <symbol id="folder" viewBox="0 0 24 24">
+    <path d="M3 19V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 19l2.7-7.3a1 1 0 0 1 1-.7h15.6l-2.7 7.6A2 2 0 0 1 17.7 20H4a1 1 0 0 1-1-1Z"/>
+  </symbol>
+  <symbol id="photo" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 14-4-4L6 21"/>
+  </symbol>
+  <symbol id="export" viewBox="0 0 24 24">
+    <path d="M4 15v4a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-4M12 3v12m-5-5 5 5 5-5"/>
+  </symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 4h5"/>
+  </symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="rotate" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 1 0 0 6M20 4v5h-5"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path d="M10 13.8a4.6 4.6 0 0 0 6.6 0l4-4a4.6 4.6 0 0 0-6.6-6.4L12 5.5m2 4.7a4.6 4.6 0 0 0-6.6 0l-4 4A4.6 4.6 0 0 0 10 20.6l2-2.1"/></symbol>
+  <symbol id="snow" viewBox="0 0 24 24"><path d="M12 2v20M9 4l3 3 3-3M9 20l3-3 3 3M3 7l18 10M3 17 21 7M3 11l4-2-1-4M18 19l-1-4 4-2M3 13l4 2-1 4M18 5l-1 4 4 2"/></symbol>
+  <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+  <symbol id="print" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 11h1"/></symbol>
+</svg>

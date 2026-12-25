@@ -1,0 +1,1693 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Deep Thought · 纸质试卷辅助阅卷台</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="daily.css" />
+    <link rel="stylesheet" href="ui/chrome.css" />
+    <link rel="stylesheet" href="ui/seasonal.css" />
+    <script type="module" src="ui/chrome.js"></script>
+  </head>
+  <body>
+    <canvas id="seasonalCanvas" hidden aria-hidden="true"></canvas>
+    <header class="topbar">
+      <div class="brand">
+        <button
+          id="brandEasterEgg"
+          type="button"
+          aria-label="Deep Thought"
+        ></button>
+        <div
+          id="brandEggBubble"
+          class="brand-egg-bubble"
+          role="status"
+          hidden
+        ></div>
+        <svg class="icon" aria-hidden="true">
+          <use href="icons.svg#brand" />
+        </svg>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>Deep Thought</h1>
+            <span class="brand-edition">Desktop</span>
+          </div>
+        </div>
+      </div>
+      <nav class="nav-tabs" aria-label="主导航">
+        <button id="navGrade" class="nav-tab" aria-current="page">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#desk" /></svg
+          >阅卷台
+        </button>
+        <button class="nav-tab" id="navDaily">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#list" /></svg
+          >逐空批阅
+        </button>
+        <button id="navTemplates" class="nav-tab">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#template" /></svg
+          >试卷模板
+        </button>
+      </nav>
+      <div class="topbar-right">
+        <span id="festivalNote" hidden></span>
+        <button
+          id="seasonalToggle"
+          type="button"
+          class="seasonal-toggle"
+          aria-label="切换冬日雪景"
+        >
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#snow" />
+          </svg>
+        </button>
+        <button class="model-link" id="modelSettings" title="配置模型连接">
+          <span id="appStatusBadge">正在连接…</span
+          ><svg class="icon" aria-hidden="true">
+            <use href="icons.svg#right" />
+          </svg>
+        </button>
+        <button id="navSettings" class="nav-tab">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#settings" /></svg
+          >设置
+        </button>
+      </div>
+    </header>
+
+    <!-- ======================= 1. 阅卷台（扫描件队列 + 原图卷面 + 详细打分单） ======================= -->
+    <main id="viewGrade" class="view view-grade">
+      <div class="stage-bar">
+        <div class="workbench-heading">
+          <h2>导入试卷</h2>
+          <span id="paperCounter" class="counter-pill"></span>
+          <label class="tpl-picker">
+            <span>当前模板</span>
+            <select
+              id="activeTemplateSelect"
+              aria-label="当前试卷模板"
+            ></select>
+          </label>
+          <select id="paperZoom" aria-label="卷面缩放">
+            <option value="fit">适应窗口</option>
+            <option value="width">适应宽度</option>
+            <option value="large">宽度 150%</option>
+            <option value="double">宽度 200%</option>
+          </select>
+          <button
+            id="btnOpenExportTop"
+            class="btn ghost"
+            title="按扫描序号汇总成绩，导出 Excel 或 CSV"
+          >
+            <svg class="icon" aria-hidden="true">
+              <use href="icons.svg#export" /></svg
+            >成绩导出
+          </button>
+        </div>
+        <div id="folderControlsBar" class="bar-group">
+          <button
+            id="btnToggleQueuePane"
+            class="btn ghost"
+            hidden
+            title="展开或收起左侧扫描件队列"
+          >
+            待阅列表
+          </button>
+          <button id="btnPickFolder" class="btn secondary">
+            <svg class="icon" aria-hidden="true">
+              <use href="icons.svg#folder" /></svg
+            >选择扫描文件夹
+          </button>
+          <button
+            id="btnRefreshFolder"
+            class="btn ghost"
+            hidden
+            title="立即重新扫描文件夹中的新试卷"
+          >
+            ↻ 刷新列表
+          </button>
+          <div id="previewNavGroup" class="btn-group-inline" hidden>
+            <button
+              id="btnPrevPaper"
+              class="btn ghost btn-sm"
+              title="上一份试卷（快捷键 ←）"
+            >
+              ◀ 上一份
+            </button>
+            <button
+              id="btnNextPaperPreview"
+              class="btn ghost btn-sm"
+              title="下一份试卷（快捷键 →）"
+            >
+              下一份 ▶
+            </button>
+          </div>
+
+          <label class="btn ghost file-btn">
+            <svg class="icon" aria-hidden="true">
+              <use href="icons.svg#photo" /></svg
+            >导入图片
+            <input
+              id="inputPaperFile"
+              type="file"
+              accept="image/*"
+              multiple
+              hidden
+            />
+          </label>
+          <details class="tool-menu">
+            <summary class="btn ghost">更多 ▾</summary>
+            <div>
+              <button
+                id="btnRotatePaper"
+                class="btn ghost"
+                title="顺时针旋转原图 90°（无损原图切题）"
+              >
+                <svg class="icon" aria-hidden="true">
+                  <use href="icons.svg#rotate" /></svg
+                >旋转 90°</button
+              ><button
+                id="btnLoadSample"
+                class="btn ghost"
+                title="载入目录内置手写示例页快速试跑"
+              >
+                加载示例卷
+              </button>
+            </div>
+          </details>
+
+          <div class="bar-spacer"></div>
+          <span id="folderPathChip" class="folder-path-chip" hidden></span>
+        </div>
+
+        <div id="gradedControlsBar" class="bar-group graded-bar" hidden>
+          <button
+            id="btnToggleQueuePaneGraded"
+            class="btn ghost"
+            hidden
+            title="展开或收起左侧扫描件队列"
+          >
+            待阅列表
+          </button>
+          <div class="total-score-card">
+            <span class="total-label">建议总分</span>
+            <strong id="totalScoreValue" class="total-num">--</strong>
+            <span id="totalScoreMax" class="total-max">/ -- 分</span>
+            <span id="totalScoreRate" class="total-rate" hidden></span>
+          </div>
+          <span id="gradeProgressPill" class="status-pill">正在评分…</span>
+          <div id="gradeStatsStrip" class="grade-stats-strip" hidden></div>
+          <div class="bar-spacer"></div>
+
+          <button
+            id="btnToggleDetailPane"
+            class="btn ghost active"
+            title="展开或收起右侧详细打分面板"
+          >
+            详细打分栏
+          </button>
+          <details class="tool-menu">
+            <summary class="btn ghost">更多操作 ▾</summary>
+            <div>
+              <button id="btnAdjustBoxes" class="btn ghost">微调切分</button>
+              <button id="btnAiRedetect" class="btn ghost">AI 重找题目</button>
+              <button id="btnRegradePaper" class="btn secondary">
+                重评本张
+              </button>
+            </div>
+          </details>
+          <button
+            id="btnGradedPrev"
+            class="btn ghost"
+            hidden
+            title="上一份试卷（快捷键 ←）"
+          >
+            ◀ 上一份
+          </button>
+          <button
+            id="btnCancelAutoNext"
+            type="button"
+            class="btn auto-next-cancel-btn"
+            hidden
+            title="取消本张的自动切换并停留在当前试卷（快捷键 Esc）"
+          >
+            ⏱ 2s 后自动切换 · 取消
+          </button>
+          <button id="btnNextPaper" class="btn primary big-cta">
+            下一份试卷 <kbd>Space</kbd>
+          </button>
+        </div>
+
+        <div id="inlineEditBar" class="bar-group" hidden>
+          <span class="bar-tip"
+            >拖动题框调整位置/大小，或在空白处拖出新题框</span
+          >
+          <div class="bar-spacer"></div>
+          <button id="btnInlineSaveTpl" class="btn ghost">存为模板</button>
+          <button id="btnInlineCancel" class="btn secondary">取消</button>
+          <button id="btnInlineRegrade" class="btn primary">
+            按新切分重新评分
+          </button>
+        </div>
+
+        <!-- 试卷序号 + 正反自动套用模板副工具条 -->
+        <div id="paperMetaStrip" class="paper-meta-strip">
+          <label
+            >扫描方式
+            <select id="scanFirstSide" class="meta-mini-select">
+              <option value="front">双面·正面先扫</option>
+              <option value="back">双面·背面先扫</option>
+              <option value="single">单面·全是正面</option>
+              <option value="single-back">单面·全是背面</option>
+            </select></label
+          >
+          <div id="autoMatchControls" class="meta-strip-group" hidden>
+            <span class="meta-strip-label">自动套用</span>
+
+            <span id="autoPairSelectors" class="meta-pair-pickers">
+              <label class="meta-pair-item">
+                <span>正面</span>
+                <select
+                  id="autoFrontTplSelect"
+                  class="meta-mini-select"
+                ></select>
+              </label>
+              <label class="meta-pair-item">
+                <span>背面</span>
+                <select
+                  id="autoBackTplSelect"
+                  class="meta-mini-select"
+                ></select>
+              </label>
+            </span>
+          </div>
+
+          <div id="activePaperMetaGroup" class="meta-strip-group" hidden>
+            <span
+              class="meta-strip-divider"
+              id="metaStripDivider"
+              hidden
+            ></span>
+
+            <span
+              id="activeMatchedTplPill"
+              class="matched-tpl-pill"
+              hidden
+            ></span>
+          </div>
+          <div class="bar-spacer"></div>
+          <button
+            id="btnToggleAutoNextPill"
+            type="button"
+            class="auto-next-pill"
+            hidden
+            aria-pressed="false"
+            title="开启或关闭批完一张后自动切换到下一张未评试卷"
+          >
+            ⏭ 自动切页：关
+          </button>
+        </div>
+      </div>
+
+      <!-- 主体工作区：左扫描件队列 + 主舞台 -->
+      <div class="grade-body">
+        <aside
+          id="folderQueuePane"
+          class="folder-queue-pane"
+          hidden
+          aria-label="扫描文件夹试卷队列"
+        >
+          <div class="queue-head">
+            <div class="queue-title-row">
+              <strong id="queueFolderName" class="queue-folder-name" title=""
+                >扫描文件夹</strong
+              >
+              <span
+                id="queueWatchBadge"
+                class="watch-badge"
+                title="自动检测扫描仪新保存的高清图片"
+              >
+                <i class="watch-dot"></i>监听中
+              </span>
+            </div>
+            <div id="queueProgressText" class="queue-progress-text">
+              已评 0 / 0 份
+            </div>
+            <div class="queue-tools-row">
+              <div
+                id="queueViewSwitch"
+                class="queue-view-switch"
+                role="tablist"
+                aria-label="队列视图"
+              >
+                <button
+                  type="button"
+                  class="qview-btn active"
+                  data-qview="grouped"
+                  title="单面每张一份，双面按扫描顺序配对"
+                >
+                  按扫描序号
+                </button>
+                <button
+                  type="button"
+                  class="qview-btn"
+                  data-qview="flat"
+                  title="按扫描图片文件逐页显示"
+                >
+                  按文件
+                </button>
+              </div>
+            </div>
+            <div
+              id="queueFilterBar"
+              class="queue-filter-bar"
+              role="tablist"
+              aria-label="筛选扫描件"
+            >
+              <button
+                type="button"
+                class="qfilter-chip active"
+                data-qfilter="all"
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                class="qfilter-chip"
+                data-qfilter="ungraded"
+              >
+                未评
+              </button>
+              <button type="button" class="qfilter-chip" data-qfilter="graded">
+                已评
+              </button>
+            </div>
+          </div>
+          <div id="folderQueueList" class="queue-list"></div>
+          <div class="queue-foot">
+            <details class="fold">
+              <summary>自动切页选项</summary>
+              <div class="queue-auto-row">
+                <label
+                  class="inline-check"
+                  title="当前试卷全部批改完成后自动切换到队列中的下一张未评试卷"
+                >
+                  <input id="chkAutoNextAfterGrade" type="checkbox" />
+                  批完自动切下一张
+                </label>
+                <select
+                  id="selAutoNextDelay"
+                  class="queue-delay-select"
+                  title="批改完成后等待多少秒再自动切换到下一张"
+                  aria-label="自动切换等待时间"
+                  hidden
+                >
+                  <option value="0">立即</option>
+                  <option value="1">1秒</option>
+                  <option value="2">2秒</option>
+                  <option value="3">3秒</option>
+                  <option value="5">5秒</option>
+                  <option value="8">8秒</option>
+                </select>
+              </div>
+              <label
+                class="inline-check"
+                title="切换到未评试卷时自动开始切题与评分"
+              >
+                <input id="chkAutoGradeOnOpen" type="checkbox" />
+                切页后自动开始阅卷
+              </label>
+            </details>
+            <button
+              id="btnOpenExportQueue"
+              type="button"
+              class="btn secondary btn-xs queue-export-btn"
+              title="按扫描方式汇总成绩并导出 Excel / CSV"
+            >
+              <svg class="icon" aria-hidden="true">
+                <use href="icons.svg#export" /></svg
+              >汇总与导出成绩
+            </button>
+          </div>
+        </aside>
+
+        <!-- 主画布舞台 -->
+        <section class="paper-stage" id="paperStage">
+          <!-- 高清原图预览画布 -->
+          <div id="previewWrap" class="canvas-wrap">
+            <div class="preview-canvas-box" id="previewCanvasPane">
+              <canvas id="previewCanvas"></canvas>
+            </div>
+            <div id="stageEmptyHint" class="stage-empty">
+              <div class="import-panel">
+                <img class="import-art" src="import.svg" alt="" />
+                <h3>拖放试卷图片到这里</h3>
+                <p>支持 JPG、PNG、WebP 等格式，可一次导入多张图片</p>
+                <div class="empty-actions">
+                  <button id="btnEmptyPickFolder" class="btn primary">
+                    <svg class="icon" aria-hidden="true">
+                      <use href="icons.svg#folder" /></svg
+                    >选择扫描文件夹
+                  </button>
+                  <button id="btnEmptyImportFile" class="btn ghost">
+                    <svg class="icon" aria-hidden="true">
+                      <use href="icons.svg#photo" /></svg
+                    >导入图片
+                  </button>
+                </div>
+                <div class="empty-folder-form">
+                  <svg class="icon" aria-hidden="true">
+                    <use href="icons.svg#link" />
+                  </svg>
+                  <input
+                    id="emptyFolderPathInput"
+                    aria-label="扫描文件夹路径"
+                    placeholder="或粘贴扫描文件夹路径"
+                  />
+                  <button id="btnEmptyOpenPath" type="button">
+                    打开
+                    <svg class="icon" aria-hidden="true">
+                      <use href="icons.svg#arrow" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="shortcuts">
+                <button id="btnEmptySample" class="shortcut">
+                  <span class="shortcut-icon"
+                    ><svg class="icon" aria-hidden="true">
+                      <use href="icons.svg#file" /></svg
+                  ></span>
+                  <span
+                    ><strong>加载示例卷</strong
+                    ><small>用内置化学试卷体验阅卷流程</small></span
+                  >
+                  <svg class="icon" aria-hidden="true">
+                    <use href="icons.svg#right" />
+                  </svg>
+                </button>
+                <button id="btnManageTemplates" class="shortcut">
+                  <span class="shortcut-icon"
+                    ><svg class="icon" aria-hidden="true">
+                      <use href="icons.svg#layers" /></svg
+                  ></span>
+                  <span
+                    ><strong>管理试卷模板</strong
+                    ><small>设置题目区域、分值和评分细则</small></span
+                  >
+                  <svg class="icon" aria-hidden="true">
+                    <use href="icons.svg#right" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+            <div id="previewActionBar" class="preview-action-bar" hidden>
+              <span id="previewFileMeta" class="preview-file-meta"></span>
+              <button id="btnStartGrading" class="btn primary action-cta">
+                开始阅卷 <kbd>Space</kbd>
+              </button>
+            </div>
+          </div>
+
+          <!-- 原图整卷详细打分视图（左卷面 + 右详细打分单） -->
+          <div id="gradedWrap" class="graded-workspace" hidden>
+            <div class="graded-canvas-pane" id="gradedCanvasPane">
+              <div class="paper-frame" id="paperFrame">
+                <canvas id="scannedCanvas"></canvas>
+                <div id="scoreOverlayLayer" class="overlay-layer"></div>
+                <div
+                  id="inlineBoxLayer"
+                  class="overlay-layer edit-layer"
+                  hidden
+                ></div>
+                <div id="questionPopover" class="question-popover" hidden></div>
+              </div>
+            </div>
+
+            <aside
+              id="scoreDetailPane"
+              class="score-detail-pane"
+              aria-label="逐题详细打分展示"
+            >
+              <div class="detail-pane-head">
+                <div class="detail-pane-title-row">
+                  <div>
+                    <h2>详细打分单</h2>
+                    <p id="detailPaperMeta" class="detail-paper-meta">
+                      等待评分结果…
+                    </p>
+                  </div>
+                  <div class="detail-head-actions">
+                    <button
+                      id="btnToggleDetailDensity"
+                      type="button"
+                      class="btn ghost btn-xs"
+                      title="切换全部详细展开或紧凑列表视图"
+                    >
+                      紧凑视图
+                    </button>
+                  </div>
+                </div>
+                <div id="detailOverviewBar" class="detail-overview"></div>
+                <div
+                  id="detailFilterBar"
+                  class="detail-filter-bar"
+                  role="tablist"
+                  aria-label="筛选题目"
+                >
+                  <button
+                    type="button"
+                    class="filter-chip active"
+                    data-filter="all"
+                  >
+                    全部
+                  </button>
+                  <button
+                    type="button"
+                    class="filter-chip"
+                    data-filter="attention"
+                  >
+                    扣分/待核
+                  </button>
+                  <button
+                    type="button"
+                    class="filter-chip"
+                    data-filter="unresolved"
+                  >
+                    仅待核
+                  </button>
+                </div>
+              </div>
+              <div id="scoreDetailList" class="detail-card-list"></div>
+            </aside>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <main class="view daily-ui" id="viewDaily" hidden>
+      <section class="command-bar row" aria-label="批阅操作">
+        <button id="pick">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#folder" /></svg
+          ><span id="folderName">选择文件夹</span>
+        </button>
+        <button id="showScan" title="扫描方式与批阅范围">
+          <span id="scanLabel">扫描方式</span>
+        </button>
+        <button id="showRules">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#list" /></svg
+          >评分表<span id="ruleBadge"></span>
+        </button>
+        <button id="showMode">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#tune" /></svg
+          ><span id="modeLabel">批阅设置</span>
+        </button>
+        <div class="spacer"></div>
+        <button id="csv" title="导出逐空成绩 CSV">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#export" /></svg
+          >导出成绩
+        </button>
+        <button id="showPrint" title="原卷套印与校准">
+          <svg class="icon" aria-hidden="true">
+            <use href="icons.svg#print" /></svg
+          >套印
+        </button>
+        <button id="batch" class="primary">连续批阅未评页</button>
+        <button id="stop" disabled>本页完成后暂停</button>
+      </section>
+      <div class="run-strip row">
+        <progress id="meter" max="1" value="0" aria-label="批阅进度"></progress>
+        <strong id="progress"></strong>
+        <span
+          id="singleModelBanner"
+          class="single-model-banner"
+          role="status"
+          hidden
+        ></span>
+        <span id="queueStatus" role="status" hidden></span>
+        <span id="legacyQueueActions" class="row legacy-queue-actions" hidden>
+          <button
+            id="resumeCrossConfig"
+            type="button"
+            title="切回 Google 原生 Decisions 配置继续等待队列"
+          >
+            切回原配置继续
+          </button>
+          <button
+            id="pendingToHuman"
+            type="button"
+            title="不再发送给当前或原供应商，把这些空转为分数待教师确认"
+          >
+            转人工
+          </button>
+        </span>
+        <button id="showCross" hidden>跨卷复核设置</button>
+        <a id="settingsLink" href="#settings" hidden>配置模型</a>
+        <span id="usageInfo"></span>
+      </div>
+      <section class="work">
+        <div class="scan-pane">
+          <div class="page-picker row">
+            <button id="prev" aria-label="上一页">←</button>
+            <select id="pages" aria-label="扫描页"></select>
+            <button id="next" aria-label="下一页">→</button>
+            <button id="tryDecision" title="仅试判，不保存成绩">
+              试判本页
+            </button>
+            <button id="one">批阅本页</button>
+          </div>
+          <div class="scan-scroll" id="scanScroll">
+            <div id="sheet">
+              <img id="scan" alt="当前扫描原图" hidden />
+              <div id="markers"></div>
+            </div>
+            <div id="emptyScan" class="empty">
+              <img src="import.svg" alt="" />
+              <h2>选择要批阅的试卷</h2>
+              <p>打开扫描文件夹，按文件名顺序载入试卷</p>
+              <button id="startPick" class="primary">
+                <svg class="icon" aria-hidden="true">
+                  <use href="icons.svg#folder" /></svg
+                >选择文件夹
+              </button>
+              <button id="enterPath">输入目录路径</button>
+            </div>
+          </div>
+        </div>
+        <aside class="results-pane">
+          <div class="results-head row">
+            <h2 id="score">逐空结果</h2>
+            <span class="red-pen-group">
+              <button id="scoreReview" title="跳到下一张分数待核的试卷">
+                分数待核
+              </button>
+              <button
+                id="redPenCapEgg"
+                type="button"
+                class="red-pen-cap"
+                title="红笔下班（本批已评完且无等待任务时可用）"
+                aria-label="红笔合盖"
+                hidden
+              >
+                <svg
+                  viewBox="0 0 20 28"
+                  width="12"
+                  height="17"
+                  aria-hidden="true"
+                >
+                  <rect
+                    x="5"
+                    y="1"
+                    width="10"
+                    height="11"
+                    rx="2"
+                    fill="currentColor"
+                  />
+                  <rect
+                    x="4"
+                    y="11"
+                    width="12"
+                    height="3"
+                    rx="1"
+                    fill="#dc2626"
+                  />
+                  <path d="M6 14h8l-1 11H7z" fill="#ef4444" />
+                  <path d="M8 25h4l-2 3z" fill="#7f1d1d" />
+                </svg>
+              </button>
+            </span>
+            <span
+              id="redPenOffDutyNote"
+              class="red-pen-off-duty"
+              role="status"
+              hidden
+            >
+              这次，轮到老师交卷了。
+            </span>
+          </div>
+          <section id="tryPanel" hidden>
+            <div class="row try-head">
+              <h2>试判对照 · 未保存</h2>
+              <button id="closeTry">返回成绩</button>
+            </div>
+            <p id="trySummary"></p>
+            <div id="tryResults"></div>
+          </section>
+
+          <div id="scoreTools" class="row" hidden>
+            <button id="pendingOnly" aria-pressed="false">仅看待核</button>
+            <button id="markMode" aria-pressed="false">调整落笔位置</button>
+          </div>
+          <div id="positionTools" hidden>
+            <p id="positionHint"></p>
+            <div class="row">
+              <button id="reusePositions">同面复用位置</button>
+              <button id="clearPositions">清除本面预设</button>
+              <button id="review" title="分数或套印位置尚未确认的页">
+                下一处待核
+              </button>
+            </div>
+          </div>
+          <div id="resultIntro" class="empty">
+            <svg class="icon" aria-hidden="true">
+              <use href="icons.svg#list" />
+            </svg>
+            <h2 id="introTitle">准备评分表</h2>
+            <p id="introText"></p>
+            <button id="setupRules">打开评分表</button>
+          </div>
+          <div id="results"></div>
+        </aside>
+      </section>
+      <footer class="daily-status">
+        <p id="notice" role="status"></p>
+        <button id="showUsage">消耗统计</button>
+        <button id="reviewLog" hidden>导出脱敏复核记录</button>
+      </footer>
+    </main>
+    <!-- ======================= 2. 试卷模板与切分编辑 ======================= -->
+    <main id="viewTemplates" class="view view-templates" hidden>
+      <aside class="tpl-sidebar">
+        <div class="panel-head">
+          <h2>试卷模板</h2>
+          <button id="btnNewTemplate" class="btn secondary btn-sm">
+            ＋ 新建
+          </button>
+        </div>
+        <div id="templateList" class="tpl-list"></div>
+        <p class="hint">
+          载入样卷后，自动识别或手动画出题框。保存模板后，即可批量处理同版试卷。
+        </p>
+      </aside>
+
+      <section class="tpl-workspace">
+        <div class="tpl-toolbar">
+          <input
+            id="tplNameInput"
+            class="tpl-name-input"
+            placeholder="输入试卷模板名称（如：高一化学限时作业正面）"
+          />
+          <select
+            id="tplPageSideSelect"
+            class="tpl-side-select"
+            title="标注此模板对应的试卷面次（用于正反自动套用与合卷导出）"
+          >
+            <option value="auto">面次：自动</option>
+            <option value="front">正面模板</option>
+            <option value="back">背面模板</option>
+            <option value="single">单面模板</option>
+          </select>
+
+          <label class="btn secondary btn-sm file-btn">
+            载入样例卷图
+            <input id="tplImageFile" type="file" accept="image/*" hidden />
+          </label>
+          <button id="btnTplUseCurrentPaper" class="btn ghost btn-sm">
+            使用当前阅卷页
+          </button>
+
+          <button id="btnTplAiDetect" class="btn secondary btn-sm">
+            AI 自动识别题框
+          </button>
+
+          <button id="btnTplSave" class="btn primary btn-sm">保存模板</button>
+          <details class="tool-menu">
+            <summary class="btn ghost btn-sm">更多 ▾</summary>
+            <div>
+              <button
+                id="btnTplAiRubrics"
+                class="btn secondary btn-sm"
+                title="调用二轮复核模型为模板内所有题目自动生成标准答案与评分细则（自动结合右侧填写的生成要求与参考文件）"
+              >
+                AI 批量生成细则</button
+              ><button id="btnTplDelete" class="btn danger btn-sm">删除</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="tpl-body">
+          <div class="tpl-canvas-area">
+            <div class="tpl-paper-frame" id="tplPaperFrame">
+              <canvas id="tplCanvas"></canvas>
+              <div id="tplBoxLayer" class="overlay-layer edit-layer"></div>
+            </div>
+            <p class="hint center">拖动空白处新建题框，拖动四角调整大小。</p>
+          </div>
+
+          <div class="tpl-inspector">
+            <details class="rubric-gen-panel fold" id="rubricGenPanel">
+              <summary class="rubric-gen-head">
+                参考文件与 AI 生成要求
+                <span id="rubricGenSummaryBadge" class="pill" hidden></span>
+              </summary>
+              <label for="rubricReqInput">
+                生成要求（可选，默认留空）
+                <textarea
+                  id="rubricReqInput"
+                  rows="2"
+                  placeholder="默认留空；可填写特殊要求，如：严格按参考文件标准答案、方程式未配平扣1分、允许等价写法…"
+                ></textarea>
+              </label>
+              <div class="rubric-ref-head">
+                <span class="rubric-ref-label">参考文件（可选）</span>
+                <div class="rubric-ref-actions">
+                  <button
+                    id="btnUploadRefFiles"
+                    type="button"
+                    class="btn secondary btn-xs"
+                    title="上传参考答案图片、PDF、Word（.docx）或文本文件（可多选）"
+                  >
+                    上传参考文件
+                  </button>
+                  <button
+                    id="btnClearRefFiles"
+                    type="button"
+                    class="btn ghost btn-xs"
+                    hidden
+                  >
+                    清空
+                  </button>
+                  <input
+                    id="rubricRefFileInput"
+                    type="file"
+                    multiple
+                    accept="image/*,.pdf,.docx,.txt,.md,.markdown,.csv,.tsv,.json,.html,.htm,.xml,.tex,.yaml,.yml"
+                    hidden
+                  />
+                </div>
+              </div>
+              <div id="rubricRefDropzone" class="ref-dropzone">
+                <div id="rubricRefEmpty" class="ref-empty">
+                  支持图片、PDF、Word（.docx）、TXT/MD，点击上传或拖入此处（单题/批量生成共用）
+                </div>
+                <ul id="rubricRefList" class="ref-file-list" hidden></ul>
+              </div>
+              <p id="rubricRefError" class="ref-error" hidden></p>
+            </details>
+
+            <div class="inspector-divider"></div>
+
+            <div class="inspector-head">
+              <h3>当前选中题目</h3>
+              <button id="btnDeleteQuestion" class="btn danger btn-xs" disabled>
+                移除此题
+              </button>
+            </div>
+            <div id="questionEditorEmpty" class="hint">
+              点击左侧试卷上的任意题框，或拖动鼠标画一个新框来编辑题号、满分与评分细则。
+            </div>
+            <div id="questionEditorForm" hidden>
+              <div class="two-col">
+                <label>
+                  题号
+                  <input id="qNumInput" placeholder="例如 18(4)" />
+                </label>
+                <label>
+                  满分
+                  <input
+                    id="qMaxScoreInput"
+                    type="number"
+                    min="0.5"
+                    max="50"
+                    step="0.5"
+                  />
+                </label>
+              </div>
+              <div class="two-col">
+                <label>
+                  简短标题（可选）
+                  <input id="qTitleInput" placeholder="如：方程式与双线桥" />
+                </label>
+                <label>
+                  分值步长
+                  <select id="qStepInput">
+                    <option value="1">1 分</option>
+                    <option value="0.5">0.5 分</option>
+                    <option value="2">2 分</option>
+                  </select>
+                </label>
+              </div>
+              <details class="fold">
+                <summary>专用规则包</summary>
+                <label>
+                  复用目录已有专用规则包（可选）
+                  <select id="qTaskPackSelect">
+                    <option value="">自定义通用题目</option>
+                  </select>
+                </label>
+              </details>
+              <div class="label-with-action">
+                <label for="qRubricInput">标准答案与评分细则</label>
+                <button
+                  id="btnGenSingleRubric"
+                  type="button"
+                  class="btn secondary btn-xs"
+                  title="调用二轮独立复核模型结合整卷题干与本题区域自动生成标准答案与评分细则"
+                >
+                  AI 生成本题细则
+                </button>
+              </div>
+              <textarea
+                id="qRubricInput"
+                rows="7"
+                placeholder="写明标准答案、得分点、容错写法与扣分规则，或点击右上角由二轮复核模型自动生成…"
+              ></textarea>
+              <p id="qRubricGenStatus" class="hint" hidden></p>
+              <label>
+                得分点名称（可选，逗号分隔，用于自动提炼扣分提示）
+                <input
+                  id="qPointsInput"
+                  placeholder="例如：方程式, 配平, 双线桥"
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ======================= 3. 设置 ======================= -->
+    <main id="viewSettings" class="view view-settings" hidden>
+      <h2 class="settings-title">
+        设置
+        <small id="dailyRunning" hidden
+          >逐空批阅处理中，暂不可切换目录或模型</small
+        >
+      </h2>
+      <div class="settings-grid">
+        <nav class="settings-nav group-nav" aria-label="设置分类">
+          <strong>通用与阅卷台</strong>
+          <button data-settings="provider" aria-pressed="true">模型连接</button>
+          <button data-settings="policy">阅卷台评分</button>
+          <button data-settings="scanner">扫描与自动切页</button>
+          <strong>逐空批阅</strong>
+          <button id="tabScan" data-settings="scan">扫描与范围</button>
+          <button id="tabRules" data-settings="rules">评分表</button>
+          <button id="tabMode" data-settings="mode">模式与跨卷复核</button>
+          <button id="tabPrint" data-settings="print">套印与校准</button>
+        </nav>
+        <section id="batchSettings" class="daily-ui" hidden>
+          <div class="daily-context row">
+            <strong>逐空批阅</strong><span id="dailyDirectory"></span>
+          </div>
+          <div id="configBody" class="config-body">
+            <fieldset id="setup">
+              <section id="scanPanel" hidden>
+                <h2>扫描文件夹</h2>
+                <div class="row">
+                  <input
+                    id="path"
+                    aria-label="扫描文件夹路径"
+                    placeholder="粘贴扫描文件夹路径，如 D:\扫描试卷"
+                  /><button id="browseScan">浏览…</button
+                  ><button id="open">打开目录</button>
+                </div>
+                <div class="row scan-options">
+                  <label
+                    >扫描方式
+                    <select id="first">
+                      <option value="front">双面·正面先扫</option>
+                      <option value="back">双面·背面先扫</option>
+                      <option value="single">单面·全是正面</option>
+                      <option value="single-back">单面·全是背面</option>
+                    </select></label
+                  >
+                  <label id="scopeGroup"
+                    >批阅范围
+                    <select id="batchSide">
+                      <option value="both">正反两面</option>
+                      <option value="front">只批正面</option>
+                      <option value="back">只批背面</option>
+                    </select>
+                  </label>
+                </div>
+                <p id="scanHint"></p>
+              </section>
+              <section id="rulesPanel" hidden>
+                <h2>逐空评分表</h2>
+                <p>
+                  每行填写「空号 | 满分 |
+                  答案与判分要求」。更改评分表后，只显示与新表匹配的成绩。
+                </p>
+                <details>
+                  <summary>分档示例</summary>
+                  <p>二-① | 3 | 【分档=0,1.5,3】数值 25、单位 mL 各 1.5 分</p>
+                </details>
+                <div class="columns">
+                  <label id="frontRulesGroup"
+                    >正面<textarea
+                      id="front"
+                      placeholder="1(1) | 2 | 酸性"
+                    ></textarea>
+                  </label>
+                  <label id="backRulesGroup"
+                    >背面<textarea
+                      id="back"
+                      placeholder="13 | 2 | 参考答案及判分要求"
+                    ></textarea>
+                  </label>
+                </div>
+                <div class="row">
+                  <label class="btn ghost file-btn"
+                    >导入评分表 (.json)<input
+                      type="file"
+                      id="import"
+                      accept=".json"
+                      hidden
+                  /></label>
+                  <button
+                    id="prepare"
+                    title="发送首份试卷的扫描图和参考文件，单次生成评分表"
+                  >
+                    从参考答案生成…</button
+                  ><input
+                    type="file"
+                    id="reference"
+                    accept=".pdf,.jpg,.jpeg,.png,.webp"
+                    hidden
+                  />
+                  <span id="ruleCount"></span>
+                </div>
+
+                <p id="scalePreview"></p>
+              </section>
+              <section id="modePanel" hidden>
+                <h2>批阅模式</h2>
+                <div class="row decision-controls">
+                  <label
+                    >批阅模式
+                    <select id="decisionMode">
+                      <option value="detail">精细（默认）</option>
+                      <option value="fast">极速</option>
+                      <option value="smart">智能</option>
+                    </select></label
+                  >
+                  <label id="thresholdLabel"
+                    >快判阈值
+                    <input
+                      id="decisionThreshold"
+                      type="number"
+                      min="0.5"
+                      max="0.99"
+                      step="0.01"
+                      value="0.98"
+                  /></label>
+                  <span id="modeSwitchNote">仅影响后续批阅，已评页保留</span>
+                </div>
+                <p id="modeHint"></p>
+                <p id="thresholdReason" class="mode-option-reason" hidden></p>
+
+                <p id="modelInfo"></p>
+                <a href="#settings">模型连接设置</a>
+                <div class="row conflict-settings">
+                  <label id="conflictPolicyLabel"
+                    >智能批阅分数冲突
+                    <select id="conflictPolicy">
+                      <option value="review">采用复核分（默认）</option>
+                      <option value="human">留给教师确认</option>
+                    </select>
+                  </label>
+                  <button id="applyConflicts" disabled>
+                    对已有冲突采用复核分
+                  </button>
+                </div>
+                <small id="conflictPolicyReason"
+                  >整页和跨卷复核均适用。看不清或分档外的结果仍待核。更改选项只影响后续批阅，已有冲突可单独处理。</small
+                >
+                <section id="cropPanel" hidden>
+                  <strong>跨卷复核 · 智能连批</strong>
+                  <p>
+                    选择对应的试卷模板，按空号匹配题框。同面同空每 10
+                    份复核一次，末批不足 10 份也会提交。请先预览裁片。
+                  </p>
+                  <div class="columns">
+                    <div id="frontTemplateGroup">
+                      <label
+                        >正面模板<select id="frontTemplate"></select
+                      ></label>
+                      <div id="frontMapping"></div>
+                    </div>
+                    <div id="backTemplateGroup">
+                      <label>背面模板<select id="backTemplate"></select></label>
+                      <div id="backMapping"></div>
+                    </div>
+                  </div>
+                  <small
+                    >试判、单页批阅和未选模板的面沿用整页复核。暂停后，已排队的答案保留原裁切范围。可在「试卷模板」中编辑题框。</small
+                  >
+                </section>
+              </section>
+            </fieldset>
+            <fieldset id="printing">
+              <h2>原卷套印</h2>
+              <div class="columns">
+                <label
+                  >蒙版面次
+                  <select id="maskSide">
+                    <option value="both">正反两面（每份先正后背）</option>
+                    <option value="front">只印正面</option>
+                    <option value="back">只印背面</option>
+                  </select>
+                </label>
+                <label
+                  >打印进纸顺序
+                  <select id="maskOrder">
+                    <option value="reverse">倒序 · 最后扫描的试卷先印</option>
+                    <option value="forward">顺序 · 最先扫描的试卷先印</option>
+                  </select>
+                </label>
+              </div>
+              <p id="maskSummary" role="status"></p>
+              <p id="maskHelp"></p>
+              <label class="mask-override">
+                <input id="allowPending" type="checkbox" autocomplete="off" />
+                允许带待核空导出和打印
+                <small
+                  >待核空不落笔，该页不印正确率。保留全部页序和原成绩。未评页及已评分但缺位置的空仍需处理。</small
+                >
+              </label>
+              <div class="row dimensions">
+                <label
+                  >纸宽 mm
+                  <input
+                    id="width"
+                    type="number"
+                    value="210"
+                    step="0.1" /></label
+                ><label
+                  >纸高 mm
+                  <input id="height" type="number" value="297" step="0.1"
+                /></label>
+                <label id="frontOffsetX"
+                  >正面右移 mm
+                  <input
+                    id="frontX"
+                    type="number"
+                    value="0"
+                    step="0.1" /></label
+                ><label id="frontOffsetY"
+                  >正面下移 mm
+                  <input id="frontY" type="number" value="0" step="0.1"
+                /></label>
+                <label id="backOffsetX"
+                  >背面右移 mm
+                  <input id="backX" type="number" value="0" step="0.1" /></label
+                ><label id="backOffsetY"
+                  >背面下移 mm
+                  <input id="backY" type="number" value="0" step="0.1"
+                /></label>
+              </div>
+              <p>
+                左上角正确率 = 本面全对空数 ÷
+                本面总空数。斜杠勾表示部分得分，不计入全对。请先用本页蒙版校准，打印选择实际大小（100%）。
+              </p>
+              <div class="row">
+                <button id="proof">下载本页校准蒙版</button
+                ><button id="download">下载整批 PDF 蒙版</button
+                ><button id="print" class="primary">打印整批蒙版</button>
+              </div>
+
+              <button id="editPositions">回到原卷调整落笔位置</button>
+            </fieldset>
+          </div>
+          <div class="dialog-foot row">
+            <span id="configNote" role="status"></span
+            ><button id="finishSettings" class="primary">返回逐空批阅</button>
+          </div>
+        </section>
+        <section class="card" id="settings-provider">
+          <div class="card-head">
+            <h3>模型连接</h3>
+            <span id="cfgKeyBadge" class="pill">未配置</span>
+          </div>
+          <label>
+            当前供应商
+            <select id="cfgProviderActive"></select>
+          </label>
+
+          <div id="cfgGooglePanel">
+            <div class="two-col">
+              <label>
+                快判模型
+                <input id="cfgGoogleDecision" />
+              </label>
+              <label>
+                独立复核模型
+                <input id="cfgGoogleReview" />
+              </label>
+            </div>
+            <label>
+              终审模型
+              <input id="cfgGoogleCarbon" />
+            </label>
+            <label>
+              Google AI Studio API Key（DECISIONS_API_KEY）
+              <input
+                id="cfgGoogleKey"
+                type="password"
+                autocomplete="off"
+                placeholder="留空表示保持已保存密钥不变"
+              />
+            </label>
+            <div class="btn-row">
+              <label class="btn secondary file-btn">
+                导入 .env 文件
+                <input
+                  id="cfgEnvFile"
+                  type="file"
+                  accept=".env,text/plain"
+                  hidden
+                />
+              </label>
+              <button id="btnClearGoogleKey" class="btn ghost">
+                清除已存密钥
+              </button>
+            </div>
+          </div>
+
+          <div id="cfgCustomPanel" hidden>
+            <div id="cfgCustomMetaRow" class="two-col">
+              <label id="cfgCustomNameLabel">
+                供应商名称
+                <input
+                  id="cfgCustomName"
+                  placeholder="例如 OpenRouter / 自建中转"
+                />
+              </label>
+              <label id="cfgCustomBaseLabel">
+                HTTPS 基础地址
+                <input
+                  id="cfgCustomBase"
+                  placeholder="https://example.com/v1"
+                />
+              </label>
+            </div>
+            <div id="cfgCustomSimpleModelRow">
+              <label id="cfgDeepSeekModelLabel" hidden>
+                视觉模型
+                <select id="cfgDeepSeekModel"></select>
+              </label>
+              <label id="cfgCustomSingleModelLabel">
+                模型 ID（只填一次）
+                <input
+                  id="cfgCustomSingleModel"
+                  list="cfgModelDatalist"
+                  placeholder="例如 deepseek-flash 或其他视觉模型 ID"
+                />
+              </label>
+            </div>
+            <label>
+              Bearer API Key
+              <input
+                id="cfgCustomKey"
+                type="password"
+                autocomplete="off"
+                placeholder="留空保持已保存密钥"
+              />
+            </label>
+            <datalist id="cfgModelDatalist"></datalist>
+
+            <details class="fold" id="cfgAdvancedFold">
+              <summary>高级设置（分阶段模型、角色说明与模型测试）</summary>
+              <p id="cfgDeepSeekBaseNote" class="hint" hidden></p>
+              <p id="cfgRoleHint" class="hint"></p>
+              <div id="cfgAdvancedStages" class="three-col">
+                <label
+                  >快判 / 主评模型
+                  <input id="cfgCustomDecision" list="cfgModelDatalist"
+                /></label>
+                <label
+                  >复核模型 <input id="cfgCustomReview" list="cfgModelDatalist"
+                /></label>
+                <label
+                  >终审模型 <input id="cfgCustomCarbon" list="cfgModelDatalist"
+                /></label>
+              </div>
+              <div class="btn-row top-gap">
+                <button id="btnFetchCustomModels" class="btn secondary">
+                  读取模型列表
+                </button>
+                <button
+                  id="btnUseSingleModel"
+                  type="button"
+                  class="btn secondary"
+                  title="将复核/主评模型固定为唯一模型并明确按单模型批阅"
+                >
+                  仅用此模型
+                </button>
+              </div>
+            </details>
+          </div>
+
+          <div id="cfgCapabilityBox" class="capability-box" hidden>
+            <p id="cfgDailySummary" class="capability-line"></p>
+            <p id="cfgPaperSummary" class="capability-line"></p>
+            <p id="cfgCapabilityNote" class="hint"></p>
+          </div>
+
+          <details class="fold">
+            <summary>网络代理</summary>
+            <label>
+              网络代理（留空自动识别，填 direct 直连）
+              <input
+                id="cfgProxyUrl"
+                placeholder="自动识别（如 http://127.0.0.1:10808）"
+              />
+            </label>
+            <p id="cfgProxyDetected" class="hint"></p>
+          </details>
+
+          <div class="btn-row top-gap">
+            <button id="btnSaveProvider" class="btn primary">
+              保存模型配置
+            </button>
+            <button
+              id="btnTestProvider"
+              class="btn secondary"
+              title="使用程序生成的随机短码小图测试鉴权、看图与 JSON 输出，会产生少量 Token 用量"
+            >
+              测试模型连接（合成小图）
+            </button>
+          </div>
+          <div class="provider-test-status">
+            <span id="providerTestStatusText" role="status"></span>
+            <button
+              id="whaleTailEgg"
+              type="button"
+              class="whale-tail-btn"
+              title="深海来信"
+              aria-label="深海来信"
+              hidden
+            >
+              <svg
+                viewBox="0 0 32 20"
+                width="24"
+                height="15"
+                aria-hidden="true"
+              >
+                <path
+                  d="M16 19C13 13 7 11 2 13c2-5 6-8 10-7-1-2-2-4-1-6 3 1 5 3 5 5 0-2 2-4 5-5 1 2 0 4-1 6 4-1 8 2 10 7-5-2-11 0-14 6z"
+                  fill="currentColor"
+                />
+              </svg>
+            </button>
+          </div>
+          <p id="whaleTailNote" class="whale-tail-note" role="status" hidden>
+            看得见。最后一排也看得见。
+          </p>
+          <pre id="providerTestLog" class="diag-log" hidden></pre>
+        </section>
+
+        <section class="card" id="settings-policy" hidden>
+          <h3>阅卷台评分与切题</h3>
+          <p id="cfgPolicyCapabilityNote" class="hint"></p>
+          <p class="hint">
+            此处的快判阈值仅用于阅卷台。<a href="#settings/mode"
+              >设置逐空批阅阈值</a
+            >
+          </p>
+          <div class="two-col">
+            <label>
+              分歧处理模式
+              <select id="cfgMode">
+                <option value="AUTO">自动终审（推荐）</option>
+                <option value="MANUAL">仅复核，分歧交教师看</option>
+              </select>
+            </label>
+            <label>
+              并发批改题数
+              <input
+                id="cfgConcurrency"
+                type="number"
+                min="1"
+                max="6"
+                step="1"
+              />
+            </label>
+          </div>
+          <div class="two-col">
+            <label>
+              快判通过阈值（0.50–0.99）
+              <input
+                id="cfgThreshold"
+                type="number"
+                min="0.5"
+                max="0.99"
+                step="0.01"
+              />
+            </label>
+            <label>
+              复核自评门槛（0.50–0.99）
+              <input
+                id="cfgReviewThreshold"
+                type="number"
+                min="0.5"
+                max="0.99"
+                step="0.01"
+              />
+            </label>
+          </div>
+          <label>
+            切题边缘留白比例（0–0.06，原图直接切题）
+            <input
+              id="cfgCropPadding"
+              type="number"
+              min="0"
+              max="0.06"
+              step="0.004"
+            />
+          </label>
+          <label class="check-row">
+            <input id="cfgPointComparison" type="checkbox" />
+            逐项展示得分、扣分与分歧明细
+          </label>
+          <label class="check-row">
+            <input id="cfgCompareAll" type="checkbox" />
+            每题独立复核，生成作答识别与详细评语（耗时略增）
+          </label>
+          <button id="btnSavePolicy" class="btn primary top-gap">
+            保存评分与切题设置
+          </button>
+        </section>
+
+        <section class="card" id="settings-scanner" hidden>
+          <div class="card-head">
+            <h3>扫描仪输出文件夹</h3>
+            <button id="btnCheckFolder" class="btn secondary btn-xs">
+              检测文件夹
+            </button>
+          </div>
+          <label>
+            扫描文件夹路径
+            <div class="input-with-btn">
+              <input
+                id="cfgFolderPath"
+                placeholder="例如 D:\扫描试卷\高一化学期中"
+              />
+              <button
+                id="btnSettingsPickFolder"
+                type="button"
+                class="btn secondary btn-sm"
+              >
+                浏览…
+              </button>
+            </div>
+          </label>
+          <div class="two-col">
+            <label>
+              默认排序方式
+              <select id="cfgSortOrder">
+                <option value="name-asc">文件名自然正序</option>
+              </select>
+            </label>
+            <label>
+              默认图像旋转
+              <select id="cfgRotation">
+                <option value="0">0°（不旋转）</option>
+                <option value="90">90° 顺时针</option>
+                <option value="180">180° 倒置</option>
+                <option value="270">270° 逆时针</option>
+              </select>
+            </label>
+          </div>
+          <label class="check-row">
+            <input id="cfgAutoWatch" type="checkbox" />
+            自动将新扫描的试卷加入队列
+          </label>
+          <label class="check-row">
+            <input id="cfgAutoNextAfterGrade" type="checkbox" />
+            批完后自动切换到下一张未评试卷
+          </label>
+          <div id="cfgAutoNextOptionsRow" class="two-col auto-next-options-row">
+            <label>
+              等待秒数（0 为立即）
+              <input
+                id="cfgAutoNextDelaySec"
+                type="number"
+                min="0"
+                max="30"
+                step="0.5"
+              />
+            </label>
+            <label class="check-row auto-next-pause-check">
+              <input id="cfgAutoNextPauseOnUnresolved" type="checkbox" />
+              有待核题时暂停切换
+            </label>
+          </div>
+          <label class="check-row">
+            <input id="cfgAutoGradeOnOpen" type="checkbox" />
+            切页后自动开始阅卷
+          </label>
+
+          <div class="btn-row top-gap">
+            <button id="btnSaveFolderSettings" class="btn primary">
+              保存扫描文件夹设置
+            </button>
+          </div>
+          <pre id="folderDiagLog" class="diag-log">
+选择扫描仪输出文件夹后，可在此查看目录状态与识别到的高清图片数量。</pre
+          >
+        </section>
+      </div>
+    </main>
+
+    <dialog id="usageDialog" class="daily-ui" aria-labelledby="usageTitle">
+      <form method="dialog" class="row">
+        <h2 id="usageTitle">逐空批阅 · 模型消耗</h2>
+        <span class="spacer"></span>
+        <button>关闭</button>
+      </form>
+      <p id="usageSnapshot"></p>
+      <div class="row">
+        <select id="usageRange" aria-label="统计批次"></select>
+        <span class="spacer"></span>
+        <button id="exportUsage">导出明细 JSON</button>
+      </div>
+      <h3 id="usageHeadline"></h3>
+      <div class="usage-grid">
+        <table>
+          <thead>
+            <tr>
+              <th>环节</th>
+              <th>模型</th>
+              <th>请求</th>
+              <th>失败</th>
+              <th>输入</th>
+              <th>缓存</th>
+              <th>输出</th>
+              <th>思考</th>
+              <th>总 Token</th>
+              <th>预估美元</th>
+            </tr>
+          </thead>
+          <tbody id="usageRows"></tbody>
+        </table>
+      </div>
+      <p id="usageCoverage" role="status"></p>
+      <small
+        >按本目录统计，含试判、重评和制表。缓存包含在输入中，思考可能已计入输出，以服务商返回的总量为准。
+        每百万 Token 按 Decision 1/2 输入 $0.10、Hydrogen 普通输入 $1.50、缓存
+        $0.075、含思考输出 $7.50 估算。未扣免费额度，实际费用以账单为准。</small
+      >
+    </dialog>
+    <dialog id="cropDialog">
+      <form method="dialog" class="row">
+        <strong id="cropTitle"></strong><button>关闭</button>
+      </form>
+      <img id="cropPreview" alt="本地裁片预览" />
+    </dialog>
+    <footer class="status-footer" id="appFooter">
+      <span id="statusDot" class="dot"></span>
+      <span id="statusMessage" role="status">准备就绪</span>
+      <span id="latencySummary" class="footer-right"></span>
+    </footer>
+
+    <!-- 题目切图放大核对弹窗 -->
+    <dialog
+      id="cropPreviewDialog"
+      class="crop-dialog"
+      aria-labelledby="cropDialogTitle"
+    >
+      <div class="crop-dialog-head">
+        <div>
+          <h3 id="cropDialogTitle">题目原图核对</h3>
+          <p id="cropDialogSub" class="crop-dialog-sub"></p>
+        </div>
+        <div class="crop-dialog-tools">
+          <label class="crop-zoom-label">
+            缩放
+            <select id="cropZoomSelect">
+              <option value="1">适应窗口</option>
+              <option value="1.5">1.5×</option>
+              <option value="2">2×</option>
+              <option value="3">3×</option>
+            </select>
+          </label>
+          <button
+            id="btnCloseCropDialog"
+            type="button"
+            class="btn secondary btn-sm"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+      <div class="crop-dialog-body">
+        <img id="cropDialogImg" alt="送入模型判分的题目切图" />
+      </div>
+      <div id="cropDialogCaption" class="crop-dialog-caption"></div>
+    </dialog>
+
+    <!-- 成绩汇总预览与导出弹窗（按扫描序号合并正反面总分与小题得分） -->
+    <dialog
+      id="exportScoreDialog"
+      class="export-dialog"
+      aria-labelledby="exportDialogTitle"
+    >
+      <div class="export-dialog-head">
+        <div>
+          <h3 id="exportDialogTitle">成绩汇总与导出（按扫描方式分卷）</h3>
+          <p id="exportDialogSub" class="crop-dialog-sub">正在汇总成绩…</p>
+        </div>
+        <div class="export-dialog-actions">
+          <button
+            id="btnRefreshExportSummary"
+            type="button"
+            class="btn ghost btn-sm"
+          >
+            ↻ 刷新
+          </button>
+          <button
+            id="btnDownloadCsv"
+            type="button"
+            class="btn secondary btn-sm"
+          >
+            导出 CSV
+          </button>
+          <button id="btnDownloadXlsx" type="button" class="btn primary btn-sm">
+            导出 Excel (.xlsx)
+          </button>
+          <button
+            id="btnCloseExportDialog"
+            type="button"
+            class="btn ghost btn-sm"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+      <div id="exportStatsRow" class="export-stats-row"></div>
+      <div id="exportTableWrap" class="export-table-wrap"></div>
+    </dialog>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,901 @@
+{
+  "allUngraded": {
+    "generatedAt": "<ISO_TIMESTAMP>",
+    "isPairedMode": true,
+    "hasFrontBackSplit": true,
+    "columns": [
+      {
+        "key": "front:1",
+        "qNum": "1",
+        "side": "front",
+        "label": "正-1",
+        "header": "正-1 (4分)",
+        "maxScore": 4
+      },
+      {
+        "key": "front:2",
+        "qNum": "2",
+        "side": "front",
+        "label": "2",
+        "header": "2 (3分)",
+        "maxScore": 3
+      },
+      {
+        "key": "back:1",
+        "qNum": "1",
+        "side": "back",
+        "label": "背-1",
+        "header": "背-1 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "back:3",
+        "qNum": "3",
+        "side": "back",
+        "label": "3",
+        "header": "3 (5分)",
+        "maxScore": 5
+      }
+    ],
+    "papers": [
+      {
+        "paperCode": "001",
+        "displayCode": "001",
+        "hasFront": true,
+        "hasBack": true,
+        "completeness": "正反齐全",
+        "gradingStatus": "未评",
+        "frontScore": null,
+        "frontMax": 7,
+        "backScore": null,
+        "backMax": 10,
+        "totalScore": null,
+        "maxTotal": 0,
+        "scoreRate": null,
+        "unresolvedQuestions": [],
+        "questionScores": {},
+        "frontFile": "卷1.jpg",
+        "backFile": "卷2.jpg",
+        "otherFiles": [],
+        "pageCount": 2,
+        "gradedPageCount": 0
+      }
+    ],
+    "pages": [
+      {
+        "fileName": "卷1.jpg",
+        "paperCode": "001",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "tplF",
+        "templateName": "正面模板 & <A>",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 7,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "卷2.jpg",
+        "paperCode": "001",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "tplB",
+        "templateName": "背面模板",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 10,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      }
+    ],
+    "stats": {
+      "totalFiles": 2,
+      "totalPapers": 1,
+      "completePapers": 1,
+      "gradedPapers": 0,
+      "fullGradedPapers": 0,
+      "unrecognizedCount": 0,
+      "needsReviewCodeCount": 0,
+      "avgTotal": null,
+      "maxEarned": null,
+      "minEarned": null,
+      "avgRate": null,
+      "questionAverages": {
+        "front:1": {
+          "avg": null,
+          "maxScore": 4,
+          "count": 0
+        },
+        "front:2": {
+          "avg": null,
+          "maxScore": 3,
+          "count": 0
+        },
+        "back:1": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        },
+        "back:3": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        }
+      }
+    }
+  },
+  "onlyBack": {
+    "generatedAt": "<ISO_TIMESTAMP>",
+    "isPairedMode": true,
+    "hasFrontBackSplit": true,
+    "columns": [
+      {
+        "key": "front:1",
+        "qNum": "1",
+        "side": "front",
+        "label": "正-1",
+        "header": "正-1 (4分)",
+        "maxScore": 4
+      },
+      {
+        "key": "front:2",
+        "qNum": "2",
+        "side": "front",
+        "label": "2",
+        "header": "2 (3分)",
+        "maxScore": 3
+      },
+      {
+        "key": "back:1",
+        "qNum": "1",
+        "side": "back",
+        "label": "背-1",
+        "header": "背-1 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "back:3",
+        "qNum": "3",
+        "side": "back",
+        "label": "3",
+        "header": "3 (5分)",
+        "maxScore": 5
+      }
+    ],
+    "papers": [
+      {
+        "paperCode": "001",
+        "displayCode": "001",
+        "hasFront": false,
+        "hasBack": true,
+        "completeness": "仅背面(缺正)",
+        "gradingStatus": "部分已评",
+        "frontScore": null,
+        "frontMax": 0,
+        "backScore": 8,
+        "backMax": 10,
+        "totalScore": 8,
+        "maxTotal": 10,
+        "scoreRate": 80,
+        "unresolvedQuestions": [],
+        "questionScores": {
+          "back:1": {
+            "score": 3,
+            "maxScore": 5,
+            "status": "done",
+            "manual": false
+          },
+          "back:3": {
+            "score": 5,
+            "maxScore": 5,
+            "status": "done",
+            "manual": false
+          }
+        },
+        "frontFile": "",
+        "backFile": "b2.jpg",
+        "otherFiles": [],
+        "pageCount": 1,
+        "gradedPageCount": 1
+      }
+    ],
+    "pages": [
+      {
+        "fileName": "b2.jpg",
+        "paperCode": "001",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "tplB",
+        "templateName": "背面模板",
+        "graded": true,
+        "earned": 8,
+        "maxTotal": 10,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [
+          {
+            "id": "id-1",
+            "question": "1",
+            "maxScore": 5,
+            "score": 3,
+            "manualScore": null,
+            "status": "done"
+          },
+          {
+            "id": "id-3",
+            "question": "3",
+            "maxScore": 5,
+            "score": 5,
+            "manualScore": null,
+            "status": "done"
+          }
+        ],
+        "updatedAt": ""
+      }
+    ],
+    "stats": {
+      "totalFiles": 1,
+      "totalPapers": 1,
+      "completePapers": 0,
+      "gradedPapers": 1,
+      "fullGradedPapers": 0,
+      "unrecognizedCount": 0,
+      "needsReviewCodeCount": 0,
+      "avgTotal": 8,
+      "maxEarned": 8,
+      "minEarned": 8,
+      "avgRate": 80,
+      "questionAverages": {
+        "front:1": {
+          "avg": null,
+          "maxScore": 4,
+          "count": 0
+        },
+        "front:2": {
+          "avg": null,
+          "maxScore": 3,
+          "count": 0
+        },
+        "back:1": {
+          "avg": 3,
+          "maxScore": 5,
+          "count": 1
+        },
+        "back:3": {
+          "avg": 5,
+          "maxScore": 5,
+          "count": 1
+        }
+      }
+    }
+  },
+  "collisionAcrossSidesAndPendingAndManualZero": {
+    "generatedAt": "<ISO_TIMESTAMP>",
+    "isPairedMode": true,
+    "hasFrontBackSplit": true,
+    "columns": [
+      {
+        "key": "front:1",
+        "qNum": "1",
+        "side": "front",
+        "label": "正-1",
+        "header": "正-1 (4分)",
+        "maxScore": 4
+      },
+      {
+        "key": "front:2",
+        "qNum": "2",
+        "side": "front",
+        "label": "正-2",
+        "header": "正-2 (3分)",
+        "maxScore": 3
+      },
+      {
+        "key": "back:1",
+        "qNum": "1",
+        "side": "back",
+        "label": "背-1",
+        "header": "背-1 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "back:3",
+        "qNum": "3",
+        "side": "back",
+        "label": "背-3",
+        "header": "背-3 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "front:3",
+        "qNum": "3",
+        "side": "front",
+        "label": "正-3",
+        "header": "正-3 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "back:2",
+        "qNum": "2",
+        "side": "back",
+        "label": "背-2",
+        "header": "背-2 (3分)",
+        "maxScore": 3
+      }
+    ],
+    "papers": [
+      {
+        "paperCode": "001",
+        "displayCode": "001",
+        "hasFront": true,
+        "hasBack": true,
+        "completeness": "正反齐全",
+        "gradingStatus": "部分已评",
+        "frontScore": null,
+        "frontMax": 7,
+        "backScore": 2.5,
+        "backMax": 7,
+        "totalScore": 2.5,
+        "maxTotal": 7,
+        "scoreRate": 35.7,
+        "unresolvedQuestions": [],
+        "questionScores": {
+          "back:1": {
+            "score": 0,
+            "maxScore": 4,
+            "status": "done",
+            "manual": true
+          },
+          "back:2": {
+            "score": 2.5,
+            "maxScore": 3,
+            "status": "done",
+            "manual": false
+          }
+        },
+        "frontFile": "过期卷.jpg",
+        "backFile": "卷1.jpg",
+        "otherFiles": [],
+        "pageCount": 2,
+        "gradedPageCount": 1
+      },
+      {
+        "paperCode": "002",
+        "displayCode": "002",
+        "hasFront": true,
+        "hasBack": true,
+        "completeness": "正反齐全",
+        "gradingStatus": "待核(1题)",
+        "frontScore": 4.5,
+        "frontMax": 10,
+        "backScore": 4,
+        "backMax": 4,
+        "totalScore": 8.5,
+        "maxTotal": 14,
+        "scoreRate": 60.7,
+        "unresolvedQuestions": [
+          "正-1"
+        ],
+        "questionScores": {
+          "front:1": {
+            "score": null,
+            "maxScore": 5,
+            "status": "needs_review",
+            "manual": false
+          },
+          "front:3": {
+            "score": 4.5,
+            "maxScore": 5,
+            "status": "done",
+            "manual": false
+          },
+          "back:1": {
+            "score": 4,
+            "maxScore": 4,
+            "status": "done",
+            "manual": false
+          }
+        },
+        "frontFile": "卷2.jpg",
+        "backFile": "卷10.jpg",
+        "otherFiles": [],
+        "pageCount": 2,
+        "gradedPageCount": 2
+      },
+      {
+        "paperCode": "003",
+        "displayCode": "003",
+        "hasFront": true,
+        "hasBack": false,
+        "completeness": "仅正面(缺背)",
+        "gradingStatus": "未评",
+        "frontScore": null,
+        "frontMax": 0,
+        "backScore": null,
+        "backMax": 0,
+        "totalScore": null,
+        "maxTotal": 0,
+        "scoreRate": null,
+        "unresolvedQuestions": [],
+        "questionScores": {},
+        "frontFile": "卷20.jpg",
+        "backFile": "",
+        "otherFiles": [],
+        "pageCount": 1,
+        "gradedPageCount": 0
+      }
+    ],
+    "pages": [
+      {
+        "fileName": "过期卷.jpg",
+        "paperCode": "001",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "tplF",
+        "templateName": "正面模板 & <A>",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 7,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "卷1.jpg",
+        "paperCode": "001",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "tplF",
+        "templateName": "正面模板",
+        "graded": true,
+        "earned": 2.5,
+        "maxTotal": 7,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 1,
+        "questions": [
+          {
+            "id": "id-1",
+            "question": "1",
+            "maxScore": 4,
+            "score": 3,
+            "manualScore": 0,
+            "status": "done"
+          },
+          {
+            "id": "id-2",
+            "question": "2",
+            "maxScore": 3,
+            "score": 2.5,
+            "manualScore": null,
+            "status": "done"
+          }
+        ],
+        "updatedAt": "2026-12-01T00:00:00.000Z"
+      },
+      {
+        "fileName": "卷2.jpg",
+        "paperCode": "002",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "tplB",
+        "templateName": "背面模板",
+        "graded": true,
+        "earned": 4.5,
+        "maxTotal": 10,
+        "unresolved": 1,
+        "unresolvedList": [
+          "1"
+        ],
+        "manualCount": 0,
+        "questions": [
+          {
+            "id": "id-1",
+            "question": "1",
+            "maxScore": 5,
+            "score": null,
+            "manualScore": null,
+            "status": "needs_review"
+          },
+          {
+            "id": "id-3",
+            "question": "3",
+            "maxScore": 5,
+            "score": 4.5,
+            "manualScore": null,
+            "status": "done"
+          }
+        ],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "卷10.jpg",
+        "paperCode": "002",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "tplF",
+        "templateName": "正面模板 & <A>",
+        "graded": true,
+        "earned": 4,
+        "maxTotal": 4,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [
+          {
+            "id": "id-1",
+            "question": "1",
+            "maxScore": 4,
+            "score": 4,
+            "manualScore": null,
+            "status": "done"
+          }
+        ],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "卷20.jpg",
+        "paperCode": "003",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "missing-tpl",
+        "templateName": "",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 0,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      }
+    ],
+    "stats": {
+      "totalFiles": 5,
+      "totalPapers": 3,
+      "completePapers": 2,
+      "gradedPapers": 2,
+      "fullGradedPapers": 0,
+      "unrecognizedCount": 0,
+      "needsReviewCodeCount": 0,
+      "avgTotal": 5.5,
+      "maxEarned": 8.5,
+      "minEarned": 2.5,
+      "avgRate": 48.2,
+      "questionAverages": {
+        "front:1": {
+          "avg": null,
+          "maxScore": 4,
+          "count": 0
+        },
+        "front:2": {
+          "avg": null,
+          "maxScore": 3,
+          "count": 0
+        },
+        "back:1": {
+          "avg": 2,
+          "maxScore": 5,
+          "count": 2
+        },
+        "back:3": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        },
+        "front:3": {
+          "avg": 4.5,
+          "maxScore": 5,
+          "count": 1
+        },
+        "back:2": {
+          "avg": 2.5,
+          "maxScore": 3,
+          "count": 1
+        }
+      }
+    }
+  },
+  "missingTemplateAndLegacyCodeIgnored": {
+    "generatedAt": "<ISO_TIMESTAMP>",
+    "isPairedMode": true,
+    "hasFrontBackSplit": true,
+    "columns": [
+      {
+        "key": "front:9",
+        "qNum": "9",
+        "side": "front",
+        "label": "9",
+        "header": "9 (2分)",
+        "maxScore": 2
+      }
+    ],
+    "papers": [
+      {
+        "paperCode": "001",
+        "displayCode": "001",
+        "hasFront": true,
+        "hasBack": true,
+        "completeness": "正反齐全",
+        "gradingStatus": "部分已评",
+        "frontScore": 1,
+        "frontMax": 2,
+        "backScore": null,
+        "backMax": 0,
+        "totalScore": 1,
+        "maxTotal": 2,
+        "scoreRate": 50,
+        "unresolvedQuestions": [],
+        "questionScores": {
+          "front:9": {
+            "score": 1,
+            "maxScore": 2,
+            "status": "done",
+            "manual": false
+          }
+        },
+        "frontFile": "x.jpg",
+        "backFile": "y.jpg",
+        "otherFiles": [],
+        "pageCount": 2,
+        "gradedPageCount": 1
+      },
+      {
+        "paperCode": "002",
+        "displayCode": "002",
+        "hasFront": true,
+        "hasBack": false,
+        "completeness": "仅正面(缺背)",
+        "gradingStatus": "未评",
+        "frontScore": null,
+        "frontMax": 0,
+        "backScore": null,
+        "backMax": 0,
+        "totalScore": null,
+        "maxTotal": 0,
+        "scoreRate": null,
+        "unresolvedQuestions": [],
+        "questionScores": {},
+        "frontFile": "z.jpg",
+        "backFile": "",
+        "otherFiles": [],
+        "pageCount": 1,
+        "gradedPageCount": 0
+      }
+    ],
+    "pages": [
+      {
+        "fileName": "x.jpg",
+        "paperCode": "001",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "",
+        "templateName": "",
+        "graded": true,
+        "earned": 1,
+        "maxTotal": 2,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [
+          {
+            "id": "id-9",
+            "question": "9",
+            "maxScore": 2,
+            "score": 1,
+            "manualScore": null,
+            "status": "done"
+          }
+        ],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "y.jpg",
+        "paperCode": "001",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "",
+        "templateName": "",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 0,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "z.jpg",
+        "paperCode": "002",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "",
+        "templateName": "",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 0,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      }
+    ],
+    "stats": {
+      "totalFiles": 3,
+      "totalPapers": 2,
+      "completePapers": 1,
+      "gradedPapers": 1,
+      "fullGradedPapers": 0,
+      "unrecognizedCount": 0,
+      "needsReviewCodeCount": 0,
+      "avgTotal": 1,
+      "maxEarned": 1,
+      "minEarned": 1,
+      "avgRate": 50,
+      "questionAverages": {
+        "front:9": {
+          "avg": 1,
+          "maxScore": 2,
+          "count": 1
+        }
+      }
+    }
+  },
+  "legacyCodeFromScanIndexIgnored": {
+    "generatedAt": "<ISO_TIMESTAMP>",
+    "isPairedMode": true,
+    "hasFrontBackSplit": true,
+    "columns": [
+      {
+        "key": "front:1",
+        "qNum": "1",
+        "side": "front",
+        "label": "正-1",
+        "header": "正-1 (4分)",
+        "maxScore": 4
+      },
+      {
+        "key": "front:2",
+        "qNum": "2",
+        "side": "front",
+        "label": "2",
+        "header": "2 (3分)",
+        "maxScore": 3
+      },
+      {
+        "key": "back:1",
+        "qNum": "1",
+        "side": "back",
+        "label": "背-1",
+        "header": "背-1 (5分)",
+        "maxScore": 5
+      },
+      {
+        "key": "back:3",
+        "qNum": "3",
+        "side": "back",
+        "label": "3",
+        "header": "3 (5分)",
+        "maxScore": 5
+      }
+    ],
+    "papers": [
+      {
+        "paperCode": "001",
+        "displayCode": "001",
+        "hasFront": true,
+        "hasBack": true,
+        "completeness": "正反齐全",
+        "gradingStatus": "未评",
+        "frontScore": null,
+        "frontMax": 7,
+        "backScore": null,
+        "backMax": 10,
+        "totalScore": null,
+        "maxTotal": 0,
+        "scoreRate": null,
+        "unresolvedQuestions": [],
+        "questionScores": {},
+        "frontFile": "b.jpg",
+        "backFile": "a.jpg",
+        "otherFiles": [],
+        "pageCount": 2,
+        "gradedPageCount": 0
+      }
+    ],
+    "pages": [
+      {
+        "fileName": "a.jpg",
+        "paperCode": "001",
+        "side": "back",
+        "sideLabel": "背面",
+        "sideSource": "sequence",
+        "templateId": "tplB",
+        "templateName": "背面模板",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 10,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      },
+      {
+        "fileName": "b.jpg",
+        "paperCode": "001",
+        "side": "front",
+        "sideLabel": "正面",
+        "sideSource": "sequence",
+        "templateId": "tplF",
+        "templateName": "正面模板 & <A>",
+        "graded": false,
+        "earned": null,
+        "maxTotal": 7,
+        "unresolved": 0,
+        "unresolvedList": [],
+        "manualCount": 0,
+        "questions": [],
+        "updatedAt": ""
+      }
+    ],
+    "stats": {
+      "totalFiles": 2,
+      "totalPapers": 1,
+      "completePapers": 1,
+      "gradedPapers": 0,
+      "fullGradedPapers": 0,
+      "unrecognizedCount": 0,
+      "needsReviewCodeCount": 0,
+      "avgTotal": null,
+      "maxEarned": null,
+      "minEarned": null,
+      "avgRate": null,
+      "questionAverages": {
+        "front:1": {
+          "avg": null,
+          "maxScore": 4,
+          "count": 0
+        },
+        "front:2": {
+          "avg": null,
+          "maxScore": 3,
+          "count": 0
+        },
+        "back:1": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        },
+        "back:3": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        }
+      }
+    }
+  }
+}

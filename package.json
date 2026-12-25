@@ -1,0 +1,23 @@
+{
+  "name": "deep-thought-desktop",
+  "version": "2.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/run-tests.mjs unit",
+    "test:unit": "node scripts/run-tests.mjs unit",
+    "test:desktop": "node scripts/run-tests.mjs unit",
+    "test:e2e": "node scripts/run-tests.mjs e2e",
+    "test:all": "node scripts/run-tests.mjs all",
+    "desktop": "node desktop/server.mjs",
+    "desktop:build:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-win.ps1",
+    "desktop:build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/windows/build-launcher.ps1",
+    "format": "node node_modules/prettier/bin/prettier.cjs --write desktop scripts *.json *.md",
+    "format:check": "node node_modules/prettier/bin/prettier.cjs --check desktop scripts *.json *.md"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2"
+  },
+  "description": "Windows x64 原生纸质试卷辅助阅卷台（内置独立评分引擎与便携运行时，零运行时第三方 npm 依赖）。",
+  "license": "SEE LICENSE IN LICENSE"
+}

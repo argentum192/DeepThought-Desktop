@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "buckets": {
+    "D:/旧扫描/高三一模": {
+      "卷1.jpg": {
+        "fileName": "卷1.jpg",
+        "mtimeMs": 1700000000000,
+        "updatedAt": "2024-01-01T00:00:00.000Z",
+        "templateId": "tpl_legacy_chem",
+        "questions": [
+          { "id": "q1", "question": "1", "maxScore": 3, "box": { "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.1 } }
+        ],
+        "results": [
+          {
+            "id": "q1",
+            "question": "1",
+            "maxScore": 3,
+            "score": 2.5,
+            "manualScore": 0,
+            "status": "done",
+            "shortReason": "人工复核为0分",
+            "box": { "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.1 }
+          }
+        ],
+        "summary": { "totalScore": 2.5, "maxScore": 3, "doneCount": 1 }
+      }
+    }
+  }
+}

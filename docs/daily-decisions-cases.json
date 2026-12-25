@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "description": "仅供离线测试。调用方注入合成图片、临时配置和 fake fetcher。页面元数据、预设落笔点与期望值不随请求发给模型。",
+  "request": {
+    "mode": "smart",
+    "threshold": 0.98,
+    "side": "front",
+    "rulesText": "1(1) | 2 | 酸性\n1(2) | 2 | 碱性\n二-① | 3 | 【分档=0,1.5,3】数值 25、单位 mL 各 1.5 分\n2(2) | 2 | 两个关键词为升温、搅拌，各 1 分\n3 | 1 | B\n4 | 1 | C\n5 | 1 | D"
+  },
+  "positions": {
+    "front": {
+      "1(1)": [0.32, 0.14],
+      "1(2)": [0.77, 0.14],
+      "二-①": [0.72, 0.29],
+      "2(2)": [0.64, 0.41],
+      "3": [0.28, 0.56],
+      "4": [0.51, 0.62],
+      "5": [0.74, 0.69]
+    }
+  },
+  "decisionResponse": {
+    "answers": {
+      "b007": {
+        "type": "choice", "choice": "unknown", "confidence": 0.99,
+        "probabilities": { "s0": 0.003, "s1": 0.004, "partial": 0.003, "unknown": 0.99 }
+      },
+      "b006": {
+        "type": "choice", "choice": "s0", "confidence": 0.61,
+        "probabilities": { "s0": 0.61, "s1": 0.35, "partial": 0.01, "unknown": 0.03 }
+      },
+      "b005": {
+        "type": "choice", "choice": "s1", "confidence": 0.9799,
+        "probabilities": { "s0": 0.01, "s1": 0.9799, "partial": 0.0001, "unknown": 0.01 }
+      },
+      "b004": {
+        "type": "choice", "choice": "partial", "confidence": 0.995,
+        "probabilities": { "s0": 0.001, "s1": 0.001, "partial": 0.995, "unknown": 0.003 }
+      },
+      "b003": {
+        "type": "choice", "choice": "s1", "confidence": 0.99,
+        "probabilities": { "s0": 0.002, "s1": 0.99, "s2": 0.005, "unknown": 0.003 }
+      },
+      "b002": {
+        "type": "choice", "choice": "s0", "confidence": 0.991,
+        "probabilities": { "s0": 0.991, "s1": 0.002, "partial": 0.001, "unknown": 0.006 }
+      },
+      "b001": {
+        "type": "choice", "choice": "s1", "confidence": 0.98,
+        "probabilities": { "s0": 0.005, "s1": 0.98, "partial": 0.005, "unknown": 0.01 }
+      },
+      "layout": {
+        "type": "choice", "choice": "match", "confidence": 0.996,
+        "probabilities": { "match": 0.996, "mismatch": 0.001, "unknown": 0.003 }
+      }
+    }
+  },
+  "reviewPayload": {
+    "blanks": [
+      { "id": "5", "score": -1, "transcription": "", "reason": "涂改无法辨认" },
+      { "id": "4", "score": 1, "transcription": "C", "reason": "可见 C" },
+      { "id": "3", "score": 1, "transcription": "B", "reason": "可见 B" },
+      { "id": "2(2)", "score": 1, "transcription": "搅拌", "reason": "只答对一个关键词" }
+    ]
+  },
+  "expected": {
+    "ids": ["1(1)", "1(2)", "二-①", "2(2)", "3", "4", "5"],
+    "fast": {
+      "decisionCalls": 1,
+      "reviewCalls": 0,
+      "reviewIds": [],
+      "scores": [2, 0, 1.5, null, null, null, null],
+      "routes": ["decision", "decision", "decision", "human", "human", "human", "human"],
+      "reasons": ["accepted", "accepted", "accepted", "partial", "low_confidence", "low_confidence", "unknown"],
+      "printableWithPositions": false
+    },
+    "smart": {
+      "decisionCalls": 1,
+      "reviewCalls": 1,
+      "reviewIds": ["2(2)", "3", "4", "5"],
+      "scores": [2, 0, 1.5, 1, 1, null, null],
+      "routes": ["decision", "decision", "decision", "review", "review", "human", "human"],
+      "reasons": ["accepted", "accepted", "accepted", "reviewed", "reviewed", "conflict", "review_unknown"],
+      "printableWithPositions": false
+    }
+  }
+}
