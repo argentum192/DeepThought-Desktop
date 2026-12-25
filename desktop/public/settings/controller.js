@@ -128,6 +128,7 @@ export function createSettingsController({
   postJson,
   getJson,
   hooks = {},
+  whaleNoteMs = 4500,
 } = {}) {
   if (!configClient || !view)
     throw new Error('createSettingsController requires configClient and view');
@@ -137,8 +138,17 @@ export function createSettingsController({
   }
 
   let whaleTimer = null;
+  let whaleNoteTimer = null;
+
+  function clearWhaleNoteTimer() {
+    if (whaleNoteTimer !== null) {
+      clearTimeout(whaleNoteTimer);
+      whaleNoteTimer = null;
+    }
+  }
 
   function onProviderSelectChange() {
+    clearWhaleNoteTimer();
     view.setWhaleVisible?.(false);
     view.renderProviderFields(configClient.get());
   }
@@ -246,6 +256,7 @@ export function createSettingsController({
   }
 
   async function testProvider() {
+    clearWhaleNoteTimer();
     view.setWhaleVisible?.(false);
     view.setProviderLog(
       '正在用程序生成的随机短码小图测试（验证鉴权、看图与 JSON 输出；不使用学生试卷，会产生少量 Token 用量）…',
@@ -322,6 +333,14 @@ export function createSettingsController({
     if (note) {
       note.textContent = '看得见。最后一排也看得见。';
       note.hidden = false;
+    }
+    clearWhaleNoteTimer();
+    if (whaleNoteMs > 0) {
+      whaleNoteTimer = setTimeout(() => {
+        whaleNoteTimer = null;
+        if (note) note.hidden = true;
+      }, whaleNoteMs);
+      whaleNoteTimer?.unref?.();
     }
     if (whaleTimer !== null) clearTimeout(whaleTimer);
     whaleTimer = setTimeout(() => {
@@ -469,6 +488,7 @@ export function createSettingsController({
           clearTimeout(whaleTimer);
           whaleTimer = null;
         }
+        clearWhaleNoteTimer();
       },
     };
   }

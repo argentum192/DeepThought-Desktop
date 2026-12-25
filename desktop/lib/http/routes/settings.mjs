@@ -347,7 +347,7 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
     );
     const lines = [
       proxyLine,
-      '连接测试说明：使用程序生成的随机短码小图（非学生试卷），同端点同模型已去重；每次探针会产生少量 Token 用量。测试通过仅代表接口可用，手写识别效果请用「试判本页」验证。',
+      '测试使用程序生成的随机短码小图（非学生试卷，同端点同模型去重，每次探针会产生少量 Token 用量）；手写效果请用「试判本页」验证。',
       ...results.map((r) => `${r.model}：${r.message}`),
     ];
     const shape = {

@@ -783,9 +783,6 @@
           </button>
         </div>
         <div id="templateList" class="tpl-list"></div>
-        <p class="hint">
-          载入样卷后，自动识别或手动画出题框。保存模板后，即可批量处理同版试卷。
-        </p>
       </aside>
 
       <section class="tpl-workspace">
@@ -849,7 +846,7 @@
                 <span id="rubricGenSummaryBadge" class="pill" hidden></span>
               </summary>
               <label for="rubricReqInput">
-                生成要求（可选，默认留空）
+                生成要求（可选）
                 <textarea
                   id="rubricReqInput"
                   rows="2"
@@ -886,7 +883,7 @@
               </div>
               <div id="rubricRefDropzone" class="ref-dropzone">
                 <div id="rubricRefEmpty" class="ref-empty">
-                  支持图片、PDF、Word（.docx）、TXT/MD，点击上传或拖入此处（单题/批量生成共用）
+                  拖入或点击上传参考文件（支持图片、PDF、Word、文本）
                 </div>
                 <ul id="rubricRefList" class="ref-file-list" hidden></ul>
               </div>
@@ -902,7 +899,7 @@
               </button>
             </div>
             <div id="questionEditorEmpty" class="hint">
-              点击左侧试卷上的任意题框，或拖动鼠标画一个新框来编辑题号、满分与评分细则。
+              点击左侧题框进行选择，或在试卷空白处拖动新建题框。
             </div>
             <div id="questionEditorForm" hidden>
               <div class="two-col">
@@ -938,7 +935,7 @@
               <details class="fold">
                 <summary>专用规则包</summary>
                 <label>
-                  复用目录已有专用规则包（可选）
+                  复用已有规则包（可选）
                   <select id="qTaskPackSelect">
                     <option value="">自定义通用题目</option>
                   </select>
@@ -961,8 +958,8 @@
                 placeholder="写明标准答案、得分点、容错写法与扣分规则，或点击右上角由二轮复核模型自动生成…"
               ></textarea>
               <p id="qRubricGenStatus" class="hint" hidden></p>
-              <label>
-                得分点名称（可选，逗号分隔，用于自动提炼扣分提示）
+              <label title="多个得分点用逗号分隔，用于自动提炼扣分提示">
+                得分点名称（可选）
                 <input
                   id="qPointsInput"
                   placeholder="例如：方程式, 配平, 双线桥"
@@ -1033,10 +1030,7 @@
               </section>
               <section id="rulesPanel" hidden>
                 <h2>逐空评分表</h2>
-                <p>
-                  每行填写「空号 | 满分 |
-                  答案与判分要求」。更改评分表后，只显示与新表匹配的成绩。
-                </p>
+                <p>每行格式：空号 | 满分 | 答案与判分要求</p>
                 <details>
                   <summary>分档示例</summary>
                   <p>二-① | 3 | 【分档=0,1.5,3】数值 25、单位 mL 各 1.5 分</p>
@@ -1119,9 +1113,7 @@
                     对已有冲突采用复核分
                   </button>
                 </div>
-                <small id="conflictPolicyReason"
-                  >整页和跨卷复核均适用。看不清或分档外的结果仍待核。更改选项只影响后续批阅，已有冲突可单独处理。</small
-                >
+                <small id="conflictPolicyReason" hidden></small>
                 <section id="cropPanel" hidden>
                   <strong>跨卷复核 · 智能连批</strong>
                   <p>
@@ -1141,7 +1133,7 @@
                     </div>
                   </div>
                   <small
-                    >试判、单页批阅和未选模板的面沿用整页复核。暂停后，已排队的答案保留原裁切范围。可在「试卷模板」中编辑题框。</small
+                    >仅所选模板对应的面参与跨卷复核，其余仍按整页复核。</small
                   >
                 </section>
               </section>
@@ -1249,7 +1241,7 @@
               <input id="cfgGoogleCarbon" />
             </label>
             <label>
-              Google AI Studio API Key（DECISIONS_API_KEY）
+              Google AI Studio API Key
               <input
                 id="cfgGoogleKey"
                 type="password"
@@ -1296,7 +1288,7 @@
                 <select id="cfgDeepSeekModel"></select>
               </label>
               <label id="cfgCustomSingleModelLabel">
-                模型 ID（只填一次）
+                模型 ID
                 <input
                   id="cfgCustomSingleModel"
                   list="cfgModelDatalist"
@@ -1316,7 +1308,7 @@
             <datalist id="cfgModelDatalist"></datalist>
 
             <details class="fold" id="cfgAdvancedFold">
-              <summary>高级设置（分阶段模型、角色说明与模型测试）</summary>
+              <summary>高级设置</summary>
               <p id="cfgDeepSeekBaseNote" class="hint" hidden></p>
               <p id="cfgRoleHint" class="hint"></p>
               <div id="cfgAdvancedStages" class="three-col">
@@ -1356,10 +1348,11 @@
           <details class="fold">
             <summary>网络代理</summary>
             <label>
-              网络代理（留空自动识别，填 direct 直连）
+              代理地址
               <input
                 id="cfgProxyUrl"
-                placeholder="自动识别（如 http://127.0.0.1:10808）"
+                placeholder="留空自动识别（如 http://127.0.0.1:10808）"
+                title="留空自动识别系统代理，填 direct 强制直连"
               />
             </label>
             <p id="cfgProxyDetected" class="hint"></p>
@@ -1374,7 +1367,7 @@
               class="btn secondary"
               title="使用程序生成的随机短码小图测试鉴权、看图与 JSON 输出，会产生少量 Token 用量"
             >
-              测试模型连接（合成小图）
+              测试模型连接
             </button>
           </div>
           <div class="provider-test-status">
@@ -1408,12 +1401,7 @@
 
         <section class="card" id="settings-policy" hidden>
           <h3>阅卷台评分与切题</h3>
-          <p id="cfgPolicyCapabilityNote" class="hint"></p>
-          <p class="hint">
-            此处的快判阈值仅用于阅卷台。<a href="#settings/mode"
-              >设置逐空批阅阈值</a
-            >
-          </p>
+          <p id="cfgPolicyCapabilityNote" class="hint" hidden></p>
           <div class="two-col">
             <label>
               分歧处理模式
@@ -1435,7 +1423,7 @@
           </div>
           <div class="two-col">
             <label>
-              快判通过阈值（0.50–0.99）
+              快判通过阈值
               <input
                 id="cfgThreshold"
                 type="number"
@@ -1445,7 +1433,7 @@
               />
             </label>
             <label>
-              复核自评门槛（0.50–0.99）
+              复核自评门槛
               <input
                 id="cfgReviewThreshold"
                 type="number"
@@ -1455,8 +1443,8 @@
               />
             </label>
           </div>
-          <label>
-            切题边缘留白比例（0–0.06，原图直接切题）
+          <label title="范围 0–0.06，原图直接切题">
+            切题边缘留白比例
             <input
               id="cfgCropPadding"
               type="number"
@@ -1471,7 +1459,7 @@
           </label>
           <label class="check-row">
             <input id="cfgCompareAll" type="checkbox" />
-            每题独立复核，生成作答识别与详细评语（耗时略增）
+            每题独立复核，生成作答识别与详细评语
           </label>
           <button id="btnSavePolicy" class="btn primary top-gap">
             保存评分与切题设置
@@ -1552,9 +1540,7 @@
               保存扫描文件夹设置
             </button>
           </div>
-          <pre id="folderDiagLog" class="diag-log">
-选择扫描仪输出文件夹后，可在此查看目录状态与识别到的高清图片数量。</pre
-          >
+          <pre id="folderDiagLog" class="diag-log"></pre>
         </section>
       </div>
     </main>

@@ -94,27 +94,33 @@ export function createSettingsView({
     const provider = providerOverride || cfg?.provider || {};
     const plan = buildExecutionPlan(provider, { selectedDailyMode: 'detail' });
     if (el('cfgCapabilityBox')) el('cfgCapabilityBox').hidden = false;
-    setText('cfgDailySummary', plan.badgeLines[0] || '');
-    setText('cfgPaperSummary', plan.badgeLines[1] || '');
+    const localKeyTip = '（请在下方填写或导入 .env）';
+    const cleanSummary = (s) =>
+      String(s || '').replace(
+        '（可在设置中导入 .env 或填写密钥）',
+        localKeyTip,
+      );
+    setText('cfgDailySummary', cleanSummary(plan.badgeLines[0]));
+    setText('cfgPaperSummary', cleanSummary(plan.badgeLines[1]));
+    const badgeText = plan.badgeLines.join(' ');
     const notes = [];
     if (plan.legacySameModelNotice) notes.push(plan.legacySameModelNotice);
-    if (!plan.ready && plan.missingCapabilities.length) {
-      notes.push(
-        plan.missingCapabilities.join('；') +
-          '。不会发送试卷，可离线查看与手工校正。',
-      );
-    } else if (plan.paper?.reason) {
+    if (plan.paper?.reason && !badgeText.includes(plan.paper.reason)) {
       notes.push(plan.paper.reason);
     }
-    setText('cfgCapabilityNote', notes.join(' '));
-    setText(
-      'cfgPolicyCapabilityNote',
+    const noteText = [...new Set(notes)].join(' ');
+    setText('cfgCapabilityNote', noteText);
+    if (el('cfgCapabilityNote')) el('cfgCapabilityNote').hidden = !noteText;
+
+    const policyNote =
       plan.paper?.strategy === 'single-model'
-        ? '当前为单模型阅卷台：每题只调用 1 次主评模型。下方 AUTO / MANUAL、快判阈值、每题独立复核等开关偏好仍保留并保存，但单模型配置下不会触发复核或自动终审。'
+        ? '当前为单模型阅卷台：每题只调用 1 次主评模型，不触发复核或自动终审。'
         : plan.paper?.strategy === 'multi-generative'
-          ? `当前为自定义多模型阅卷台：仅调用已配置的不同模型（主评 ${plan.paper.primaryModel}${plan.paper.reviewModel ? '，复核 ' + plan.paper.reviewModel : ''}${plan.paper.carbonModel ? '，终审 ' + plan.paper.carbonModel : '，无独立终审模型时分歧交教师'}）。`
-          : '',
-    );
+          ? `当前为自定义多模型阅卷台（主评 ${plan.paper.primaryModel}${plan.paper.reviewModel ? '，复核 ' + plan.paper.reviewModel : ''}${plan.paper.carbonModel ? '，终审 ' + plan.paper.carbonModel : ''}）。`
+          : '';
+    setText('cfgPolicyCapabilityNote', policyNote);
+    if (el('cfgPolicyCapabilityNote'))
+      el('cfgPolicyCapabilityNote').hidden = !policyNote;
     return plan;
   }
 
@@ -243,15 +249,15 @@ export function createSettingsView({
       setText(
         'cfgDeepSeekBaseNote',
         isOfficialNewBase
-          ? `官方基础地址 ${DEEPSEEK_OFFICIAL_BASE}（自动拼接 /chat/completions，Bearer 鉴权）。旧版 /v1 配置在供应商下拉中单独保留，密钥互不迁移。`
-          : `旧版基础地址 ${valSel} 原位保留（密钥独立保存在此地址下，不与 ${DEEPSEEK_OFFICIAL_BASE} 合并）。如需改用官方新地址，请在上方供应商下拉选择「DeepSeek 官方」。`,
+          ? `官方地址 ${DEEPSEEK_OFFICIAL_BASE}，无需在末尾添加 /v1。`
+          : `旧版地址 ${valSel} 单独保留，密钥与官方新地址不通用；如需切换，请在上方供应商下拉选择「DeepSeek 官方」。`,
       );
     }
     setText(
       'cfgRoleHint',
       isDeepSeekEntry
-        ? '官方能力说明：deepseek-flash 支持图片；deepseek-v4-pro 等纯文本模型不在视觉下拉中。高级设置中只填一个槽或三槽填同一模型都按单模型处理；填写多个不同模型时阅卷台只调用已配置的不同模型，不自动补第三个模型。'
-        : '主评与复核角色：简易设置或仅一个槽有值时按单模型处理；多模型时「复核模型」栏作为视觉主评模型（逐空精细、制表、切题、细则默认用它），阅卷台仅调用已配置的不同模型。历史默认值来源不明时，可点「仅用此模型」明确单模型意图。',
+        ? 'deepseek-flash 支持图片；deepseek-v4-pro 等纯文本模型不能用于批阅。只填一个模型时按单模型处理。'
+        : '只填一个模型时按单模型处理；填写多个不同模型时，「复核模型」栏作为视觉主评模型用于逐空精细、切题与制表。',
     );
 
     refreshPreviewFromForm(cfg);

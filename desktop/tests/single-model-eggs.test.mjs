@@ -102,6 +102,40 @@ test('彩蛋 42 的第二层：只点数字展开迷你批阅单，点其他位�
   egg3.destroy();
 });
 
+test('彩蛋 42 气泡：展开小抄时暂停计时，收起或 Esc 后恢复自动关闭', async (t) => {
+  const trigger = new FakeElement('button', 'brandEasterEgg');
+  const bubble = new FakeElement('div', 'brandEggBubble');
+  bubble.hidden = true;
+  const map = new Map([
+    ['brandEasterEgg', trigger],
+    ['brandEggBubble', bubble],
+  ]);
+  const doc = {
+    getElementById: (id) => map.get(id) || null,
+    createElement: (tag) => new FakeElement(tag),
+  };
+  const egg = createBrandEasterEgg({ document: doc, displayMs: 50 });
+  t.after(() => egg.destroy());
+  for (let i = 0; i < 5; i++) trigger.onclick();
+  assert.equal(bubble.hidden, false);
+  const btn42 = bubble.children.find((c) => c.dataset?.egg42 === '1');
+  btn42.onclick({ stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(bubble.hidden, false, 'slip open pauses auto-hide');
+  assert.equal(egg.isSlipOpen(), true);
+
+  btn42.onclick({ stopPropagation() {} });
+  assert.equal(egg.isSlipOpen(), false);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(bubble.hidden, true, 'auto-hides after toggling slip closed');
+
+  for (let i = 0; i < 5; i++) trigger.onclick();
+  btn42.onclick({ stopPropagation() {} });
+  btn42.onkeydown({ key: 'Escape', stopPropagation() {} });
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(bubble.hidden, true, 'auto-hides after Escape closes slip');
+});
+
 test('彩蛋 深海来信：DeepSeek 读图测试成功出现小鲸尾，点击只播放本地动画不再次发请求', async (t) => {
   const env = installDailyDomEnvironment({
     htmlText: await readFile(htmlPath, 'utf8'),
@@ -183,6 +217,7 @@ test('彩蛋 深海来信：DeepSeek 读图测试成功出现小鲸尾，点击�
     postJson,
     getJson: async () => ({}),
     hooks: { alert() {}, setStatus() {} },
+    whaleNoteMs: 50,
   });
   view.renderForm(configClient.get());
   await controller.testProvider();
@@ -209,6 +244,8 @@ test('彩蛋 深海来信：DeepSeek 读图测试成功出现小鲸尾，点击�
     beforeClick,
     'clicking whale tail never re-runs model probe',
   );
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal($('whaleTailNote').hidden, true, 'whale tail note auto-hides');
 });
 
 test('设置简易视图：DeepSeek 并列选项默认简易，隐藏地址与三阶段输入，两行摘要与重启持久化', async (t) => {

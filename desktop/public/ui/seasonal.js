@@ -280,12 +280,22 @@ export function createBrandEasterEgg({
     if (bubble) bubble.hidden = true;
   }
 
+  function scheduleHide() {
+    clearHide();
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      if (!slipOpen) hide();
+    }, displayMs);
+    hideTimer?.unref?.();
+  }
+
   function toggleSlip() {
     if (!slip) return;
     slipOpen = !slipOpen;
     slip.hidden = !slipOpen;
     btn42?.setAttribute?.('aria-expanded', String(slipOpen));
     if (slipOpen) clearHide();
+    else scheduleHide();
   }
 
   function buildBubbleContent() {
@@ -321,6 +331,7 @@ export function createBrandEasterEgg({
       if (ev?.key === 'Escape') {
         ev.stopPropagation?.();
         closeSlip();
+        if (bubble && !bubble.hidden) scheduleHide();
       }
     };
 
@@ -341,18 +352,11 @@ export function createBrandEasterEgg({
   }
 
   function show() {
-    clearHide();
     if (!bubble) return;
     slipOpen = false;
     buildBubbleContent();
     bubble.hidden = false;
-    hideTimer = setTimeout(() => {
-      bubble.hidden = true;
-      slipOpen = false;
-      if (slip) slip.hidden = true;
-      hideTimer = null;
-    }, displayMs);
-    hideTimer?.unref?.();
+    scheduleHide();
   }
 
   if (trigger) {

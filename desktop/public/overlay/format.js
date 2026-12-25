@@ -240,10 +240,10 @@ export function buildFastPassSummary(item, breakdown = []) {
     }
   }
   if (Number.isFinite(score) && Number.isFinite(max) && score >= max) {
-    return `快判模型以 ${confText} 置信度判为满分 ${formatScore(score)}/${formatScore(max)} 分（未触发二轮文字复核）。`;
+    return `快判模型以 ${confText} 置信度判为满分 ${formatScore(score)}/${formatScore(max)} 分。`;
   }
   if (Number.isFinite(score)) {
-    return `快判模型以 ${confText} 置信度判为 ${formatScore(score)}/${formatScore(max)} 分（未触发二轮文字复核，可点击下方“复核详解”获取完整笔迹识别与评语）。`;
+    return `快判模型以 ${confText} 置信度判为 ${formatScore(score)}/${formatScore(max)} 分。`;
   }
   return r.resolution || '快判完成。';
 }

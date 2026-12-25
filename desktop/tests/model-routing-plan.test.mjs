@@ -471,6 +471,47 @@ test('runVisionModelProbe verifies JSON on DeepSeek with thinking disabled, cate
   assert.equal(netCalls, 0);
 });
 
+test('runVisionModelProbe tolerates fences, spacing, confusable glyphs and one slip but still rejects blind/wrong replies', async () => {
+  const probe = (reply, code = 'K7M2Q') =>
+    runVisionModelProbe({
+      providerKind: 'deepseek',
+      base: DEEPSEEK_OFFICIAL_BASE,
+      model: 'deepseek-flash',
+      key: 'sk-test-key',
+      code,
+      fetcher: async () =>
+        Response.json({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content:
+                  typeof reply === 'string' ? reply : JSON.stringify(reply),
+              },
+            },
+          ],
+        }),
+    });
+
+  assert.equal((await probe('```json\n{"code":"K7M2Q"}\n```')).ok, true);
+  assert.equal((await probe({ code: 'k7 m-2q', seen: true })).ok, true);
+  assert.equal((await probe({ code: 'K782Q' }, 'K7B2Q')).ok, true);
+  assert.equal((await probe({ code: 'K7M2R' })).ok, true);
+  assert.equal((await probe({ code: 'K7M2Q' }, 'K7M2Q')).ok, true);
+
+  assert.equal(
+    (await probe({ code: 'A7M9Q' })).ok,
+    false,
+    'two slips rejected',
+  );
+  assert.equal(
+    (await probe({ code: 'K7M2Q', seen: false })).ok,
+    false,
+    'explicit seen:false rejected',
+  );
+  assert.equal((await probe('没有 JSON')).ok, false);
+});
+
 test('unified chat vision request handles multi-image labels, limits, finish_reason, cancellation and PDF rejection', async () => {
   const tinyPng = createProbePng('AB123');
   // Multi-image label ordering: label immediately precedes its image.

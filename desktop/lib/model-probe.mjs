@@ -175,7 +175,81 @@ const PROBE_SCHEMA = {
 };
 
 const PROBE_SYSTEM =
-  '你是连接自检助手。图片里有一串黑色大号短码字符。请仔细识别这串字符（区分大小写之外的字母数字原样返回大写），并只输出 JSON 对象：{"code":"<识别到的短码>","seen":true}。如果看不到图片或图中没有短码，返回 {"code":"","seen":false}。';
+  '你是连接自检助手。图中有一串大号黑色字符组成的随机短码。请从左到右识别全部字符（忽略大小写，统一返回大写），填入 JSON 的 code 字段；看到图片并读出短码时将 seen 设为 true，确实看不到图片时才将 seen 设为 false。';
+
+const CONFUSABLE_CANON = (() => {
+  const map = Object.create(null);
+  for (const group of ['B8', 'S5', 'Z2', 'G6']) {
+    for (const ch of group) map[ch] = group[0];
+  }
+  return map;
+})();
+
+function parseProbeJson(text) {
+  const raw = String(text || '').trim();
+  try {
+    return JSON.parse(raw);
+  } catch {}
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(raw.slice(start, end + 1));
+    } catch {}
+  }
+  return null;
+}
+
+function normalizeProbeCode(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function canonProbeCode(code) {
+  let out = '';
+  for (const ch of code) out += CONFUSABLE_CANON[ch] || ch;
+  return out;
+}
+
+function isCloseProbeCode(got, expected) {
+  if (!got || !expected) return false;
+  if (got === expected) return true;
+  if (got.length === expected.length) {
+    let diff = 0;
+    for (let i = 0; i < got.length; i++) {
+      if (got[i] !== expected[i] && ++diff > 1) return false;
+    }
+    return diff <= 1;
+  }
+  if (Math.abs(got.length - expected.length) !== 1) return false;
+  const [shorter, longer] =
+    got.length < expected.length ? [got, expected] : [expected, got];
+  let i = 0,
+    j = 0,
+    skipped = false;
+  while (i < shorter.length && j < longer.length) {
+    if (shorter[i] === longer[j]) {
+      i++;
+      j++;
+      continue;
+    }
+    if (skipped) return false;
+    skipped = true;
+    j++;
+  }
+  return true;
+}
+
+function isProbeCodeAccepted(gotRaw, expectedRaw) {
+  const got = normalizeProbeCode(gotRaw);
+  const expected = normalizeProbeCode(expectedRaw);
+  return (
+    Boolean(got) &&
+    isCloseProbeCode(canonProbeCode(got), canonProbeCode(expected))
+  );
+}
 
 function safeMessage(err, secrets = []) {
   let msg = String(err?.message || '未知错误');
@@ -380,10 +454,8 @@ export async function runVisionModelProbe({
           '读图或格式校验未通过：模型正常结束但返回了空白正文，请重试或换用非思考模型。',
       };
     }
-    let parsed;
-    try {
-      parsed = JSON.parse(String(text).trim());
-    } catch {
+    const parsed = parseProbeJson(text);
+    if (!parsed || typeof parsed !== 'object') {
       return {
         ok: false,
         category: 'format',
@@ -393,21 +465,19 @@ export async function runVisionModelProbe({
           '读图或格式校验未通过：返回内容不是合法 JSON 对象（已关闭思考并要求 JSON 示例）。',
       };
     }
-    const gotCode =
-      parsed && typeof parsed.code === 'string'
-        ? parsed.code.trim().toUpperCase()
-        : '';
-    const seen = parsed?.seen === true;
-    if (!seen || gotCode !== probe.code) {
+    const gotRaw = parsed.code;
+    const gotCode = normalizeProbeCode(gotRaw);
+    const seen = parsed.seen !== false;
+    if (!seen || !isProbeCodeAccepted(gotRaw, probe.code)) {
       return {
         ok: false,
         category: 'format',
         label: '读图或格式校验未通过',
         model: modelId,
         message:
-          gotCode && gotCode !== probe.code
-            ? '读图或格式校验未通过：模型未正确读出图内短码（看图能力或分辨率不满足要求）。手写识别效果请用「试判本页」验证。'
-            : '读图或格式校验未通过：返回结构不符合 {"code","seen"} 约定，或模型未看到图片。',
+          gotCode && seen
+            ? `读图或格式校验未通过：模型读出「${gotCode}」，与图内短码偏差过大（可重试一次）。`
+            : '读图或格式校验未通过：模型未看到图片或未读出有效短码。',
       };
     }
     return {

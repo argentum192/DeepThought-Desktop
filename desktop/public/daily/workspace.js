@@ -31,9 +31,7 @@ export function createWorkspace({
       $(id).hidden = name !== tab;
     $('setup').hidden = tab === 'Print';
     $('configNote').classList.toggle('error', false);
-    $('configNote').textContent = $('dailyDirectory').title
-      ? '本目录的更改自动保存'
-      : '选择文件夹后可按目录保存设置';
+    $('configNote').textContent = '';
   }
   const openPanel = (tab) => navigate('settings', tab.toLowerCase());
   const closePanel = () => navigate('daily');

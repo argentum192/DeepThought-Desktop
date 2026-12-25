@@ -128,15 +128,6 @@ export function buildDetailedBodyHtml(
   const primaryReason = hasText
     ? r.fullReason
     : buildFastPassSummary(item, breakdown);
-  const routeNotes = [];
-  if (r?.routingReason) routeNotes.push(r.routingReason);
-  if (
-    r?.resolution &&
-    r.resolution !== r.routingReason &&
-    r.resolution !== primaryReason
-  ) {
-    routeNotes.push(r.resolution);
-  }
   const showFastPassNudge =
     r &&
     !isSingleModel &&
@@ -152,7 +143,6 @@ export function buildDetailedBodyHtml(
           ${showFastPassNudge ? `<button type="button" class="link-btn" data-action="deep-review">调用复核生成文字详解 →</button>` : ''}
         </div>
         <p class="qd-reason-text">${escapeHtml(primaryReason || '暂无判分说明')}</p>
-        ${routeNotes.length ? `<p class="qd-route-note">路由轨迹：${escapeHtml(routeNotes.join('；'))}</p>` : ''}
       </div>
     `);
 
@@ -200,10 +190,6 @@ export function buildDetailedBodyHtml(
                   noteBlocks.push(
                     `<div class="qd-pt-note">${escapeHtml(pt.note)}</div>`,
                   );
-                } else if (pt.instruction) {
-                  noteBlocks.push(
-                    `<div class="qd-pt-hint">细则：${escapeHtml(pt.instruction)}</div>`,
-                  );
                 }
                 return `
                   <li class="qd-point-row pt-row-${m.cls}">
@@ -243,60 +229,38 @@ export function buildDetailedBodyHtml(
       `);
   }
 
-  if (r?.decision || r?.review || r?.carbon) {
+  if (!isSingleModel && (r?.decision || r?.review || r?.carbon)) {
     const labels = r.modelLabels || {
       decision: 'Decisions',
       review: 'Hydrogen',
       carbon: 'Carbon',
     };
-    const stageRowsHtml = isSingleModel
-      ? [
-          buildStageRowHtml({
-            stageName: '单模型主评',
-            modelLabel: r.modelIds?.decision || labels.review || '主评模型',
-            data: r.decision,
-            kindLabel: '模型自评',
-          }),
-          buildStageRowHtml({
-            stageName: '二轮复核',
-            modelLabel: '需另配复核模型',
-            data: null,
-            skippedText: '单模型配置：无独立复核',
-          }),
-          buildStageRowHtml({
-            stageName: '三轮终审',
-            modelLabel: '无自动终审',
-            data: null,
-            skippedText: '单模型配置：分歧交教师',
-          }),
-        ].join('')
-      : [
-          buildStageRowHtml({
-            stageName: '一轮快判',
-            modelLabel: labels.decision || r.modelIds?.decision || '快判模型',
-            data: r.decision,
-            kindLabel:
-              r.decision?.confidenceKind === 'self' ? '自评' : '置信度',
-            skippedText: '未执行',
-          }),
-          buildStageRowHtml({
-            stageName: '二轮复核',
-            modelLabel: labels.review || r.modelIds?.review || '复核模型',
-            data: r.review,
-            kindLabel: '自评',
-            error: r.reviewError,
-            skippedText:
-              r.route === 'decision' ? '未触发（快判达标跳过）' : '未触发',
-          }),
-          buildStageRowHtml({
-            stageName: '三轮终审',
-            modelLabel: labels.carbon || r.modelIds?.carbon || '终审模型',
-            data: r.carbon,
-            kindLabel: '自评',
-            error: r.carbonError,
-            skippedText: '未触发',
-          }),
-        ].join('');
+    const stageRowsHtml = [
+      buildStageRowHtml({
+        stageName: '一轮快判',
+        modelLabel: labels.decision || r.modelIds?.decision || '快判模型',
+        data: r.decision,
+        kindLabel: r.decision?.confidenceKind === 'self' ? '自评' : '置信度',
+        skippedText: '未执行',
+      }),
+      buildStageRowHtml({
+        stageName: '二轮复核',
+        modelLabel: labels.review || r.modelIds?.review || '复核模型',
+        data: r.review,
+        kindLabel: '自评',
+        error: r.reviewError,
+        skippedText:
+          r.route === 'decision' ? '未触发（快判达标跳过）' : '未触发',
+      }),
+      buildStageRowHtml({
+        stageName: '三轮终审',
+        modelLabel: labels.carbon || r.modelIds?.carbon || '终审模型',
+        data: r.carbon,
+        kindLabel: '自评',
+        error: r.carbonError,
+        skippedText: '未触发',
+      }),
+    ].join('');
 
     const probs = parseProbabilities(r.decision?.probabilities);
     const probHtml = probs.length
@@ -415,9 +379,6 @@ export function buildCardFooterHtml(item, ctx) {
     r.route !== 'error' &&
     !r.review &&
     !r.carbon;
-  const singleCompareHintHtml = isSingleModel
-    ? `<button type="button" class="btn secondary btn-xs" disabled title="需另配复核模型（当前为单模型，每题只主评 1 次）">需另配复核模型</button>`
-    : '';
   const regradeLabel = isSingleModel ? '主评试判' : '重评';
   const regradeTitle = isSingleModel
     ? ' title="只运行本次主评（每题 1 次），不做独立复核"'
@@ -461,7 +422,6 @@ export function buildCardFooterHtml(item, ctx) {
         <div class="qd-action-btns">
           <button type="button" class="btn ghost btn-xs" data-action="preview-crop" ${item.cropPng ? '' : 'disabled'}>看切图</button>
           ${canDeepReview ? `<button type="button" class="btn secondary btn-xs" data-action="deep-review" ${isBusy ? 'disabled' : ''}>复核详解</button>` : ''}
-          ${singleCompareHintHtml}
           <button type="button" class="btn ghost btn-xs" data-action="regrade"${regradeTitle} ${isBusy ? 'disabled' : ''}>${regradeLabel}</button>
         </div>
       </div>

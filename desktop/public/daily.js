@@ -666,11 +666,13 @@ export function createDailyController({
     const sides = activeSides();
     const single = singleScanSide($('first').value);
     $('scopeGroup').hidden = Boolean(single);
-    $('scanHint').textContent = single
+    const scanHint = single
       ? '每张图一份，使用' + sideName[single] + '评分表'
       : sides.length === 1
-        ? '先配对再筛选，成绩和套印仅含所选面'
-        : '每两张图一份，按顺序配对';
+        ? '仅处理所选面，原配对顺序不变'
+        : '';
+    $('scanHint').textContent = scanHint;
+    $('scanHint').hidden = !scanHint;
     for (const s of ['front', 'back']) {
       for (const suffix of [
         'RulesGroup',
@@ -723,11 +725,7 @@ export function createDailyController({
       effectiveMode === 'smart' && Boolean(plan.daily.crossPaperReview);
     const canResume = crossActive && queued > 0;
     $('batch').disabled ||= records.size === pages.length && !canResume;
-    $('batch').textContent = canResume
-      ? '继续批阅及复核'
-      : plan.isSingleModel
-        ? '连续批阅未评页（单模型精细）'
-        : '连续批阅未评页';
+    $('batch').textContent = canResume ? '继续批阅及复核' : '连续批阅未评页';
     crops.render(mode === 'smart');
     $('cropPanel').hidden = !crossActive;
     $('showCross').hidden = !crossActive;
@@ -753,29 +751,23 @@ export function createDailyController({
       .join(' · ');
     $('prev').disabled = busy || index <= 0;
     $('next').disabled = busy || index >= pages.length - 1;
-    $('one').textContent = blanks
-      ? effectiveMode === 'detail'
-        ? '重评本页（每页 1 次）'
-        : '重评本页'
-      : effectiveMode === 'detail'
-        ? '批阅本页（每页 1 次）'
-        : '批阅本页';
+    $('one').textContent = blanks ? '重评本页' : '批阅本页';
     $('decisionMode').disabled = busy;
     const thresholdApplicable = Boolean(plan.daily.thresholdApplicable);
     $('decisionThreshold').disabled = busy || !thresholdApplicable;
     if ($('thresholdReason')) {
       $('thresholdReason').hidden = thresholdApplicable;
-      $('thresholdReason').textContent =
-        '单模型/精细批阅不套用快判概率阈值（已保留你的阈值偏好，切回支持快判的配置后自动恢复）。';
+      $('thresholdReason').textContent = thresholdApplicable
+        ? ''
+        : '当前模式不使用快判阈值';
     }
     const conflictApplicable = Boolean(plan.daily.conflictPolicyApplicable);
     $('conflictPolicy').disabled = busy || !conflictApplicable;
     if ($('conflictPolicyReason')) {
+      $('conflictPolicyReason').hidden = conflictApplicable;
       $('conflictPolicyReason').textContent = conflictApplicable
-        ? '整页和跨卷复核均适用。看不清或分档外的结果仍待核。更改选项只影响后续批阅，已有冲突可单独处理。'
-        : plan.isSingleModel
-          ? '单模型精细不做快判/复核冲突分流：档外分与辨认不清的空直接交你确认。冲突偏好已保留，切回智能后恢复。'
-          : '当前批阅路径不触发快判与复核冲突分流，冲突处理偏好已保留。';
+        ? ''
+        : '当前模式不使用分数冲突设置';
     }
     let open = 0;
     try {
@@ -800,27 +792,28 @@ export function createDailyController({
             ? '每页一次精细'
             : modeCallHint(effectiveMode));
     $('modeSwitchNote').textContent = MODE_SWITCH_NOTE;
+    let bannerText = '';
     if ($('singleModelBanner')) {
-      const bannerText =
+      bannerText =
         plan.daily.notice ||
         (plan.isSingleModel ? plan.daily.singleModelNotice : '') ||
         '';
       $('singleModelBanner').hidden = !bannerText;
       $('singleModelBanner').textContent = bannerText;
     }
-    $('modeHint').textContent = aiAllowed
-      ? effectiveMode !== mode
-        ? plan.daily.notice ||
-          `所选${MODE_LABELS[mode]}，本批按精细执行（每页 1 次）。`
-        : crossSides
-          ? '智能连批 · 每页一次快判，疑难空按题框跨卷合并。'
-          : effectiveMode === 'detail'
-            ? '精细模式：每页 1 次模型批阅，含转录、版面核对与自动定位。'
-            : MODE_LABELS[effectiveMode] +
-              '模式：' +
-              modeCallHint(effectiveMode) +
-              '。'
-      : plan.daily.notice || plan.daily.reason || avail.reason;
+    const modeHint = !aiAllowed
+      ? plan.daily.notice && plan.daily.notice !== bannerText
+        ? plan.daily.notice
+        : plan.daily.reason || avail.reason || ''
+      : effectiveMode !== mode
+        ? plan.daily.notice
+          ? plan.daily.notice === bannerText
+            ? ''
+            : plan.daily.notice
+          : `所选${MODE_LABELS[mode]}，本批按精细执行（每页 1 次）。`
+        : '';
+    $('modeHint').textContent = modeHint;
+    $('modeHint').hidden = !modeHint;
     $('settingsLink').hidden = aiAllowed && !plan.daily.notice;
     renderScalePreview(effectiveMode);
 
@@ -837,9 +830,7 @@ export function createDailyController({
         ? NO_POSITION_HINT
         : blanks && blanks.some((b) => !isValidNormalizedPoint([b.x, b.y]))
           ? '部分空缺少有效落笔位置，可手动设置或复用完整预设。'
-          : '已设置' +
-            sideName[p.side] +
-            '预设位置（手调位置优先，不影响分数确认）';
+          : '已设置' + sideName[p.side] + '落笔位置';
 
     $('progress').textContent =
       '已评 ' +

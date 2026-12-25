@@ -1989,14 +1989,6 @@ kbd {
   word-break: break-word;
 }
 
-.qd-pt-hint {
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--muted);
-  word-break: break-word;
-}
-
 /* Transcription Box */
 .qd-trans-box {
   background: #f6f8f5;
@@ -3242,6 +3234,10 @@ textarea {
   color: var(--ink);
 }
 
+.diag-log:empty {
+  display: none;
+}
+
 /* ============================================================================
    Exam Identification Code (001-999), Front/Back Auto-Match & Score Export UI
    ============================================================================ */
@@ -3928,9 +3924,6 @@ textarea {
     width: 100%;
     flex: none;
     border-bottom: 1px solid var(--border);
-  }
-  .tpl-sidebar .hint {
-    display: none;
   }
   .tpl-list {
     flex-direction: row;
