@@ -12,8 +12,10 @@
     "desktop": "node desktop/server.mjs",
     "desktop:build:win": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-desktop-win.ps1",
     "desktop:build:launcher": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/windows/build-launcher.ps1",
-    "format": "node node_modules/prettier/bin/prettier.cjs --write desktop scripts *.json *.md",
-    "format:check": "node node_modules/prettier/bin/prettier.cjs --check desktop scripts *.json *.md"
+    "format": "node node_modules/prettier/bin/prettier.cjs --write desktop scripts *.json *.md"
+  },
+  "engines": {
+    "node": ">=22"
   },
   "devDependencies": {
     "prettier": "3.6.2"

@@ -26,7 +26,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(
   fs.readFileSync(
-    path.join(__dirname, '..', '..', 'docs', 'daily-decisions-cases.json'),
+    path.join(__dirname, 'fixtures', 'daily-decisions-cases.json'),
     'utf8',
   ),
 );

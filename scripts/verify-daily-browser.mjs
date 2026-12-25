@@ -21,7 +21,7 @@ const PNG_BYTES = Buffer.from(PNG_BASE64, "base64");
 
 const decisionsFixture = JSON.parse(
   fs.readFileSync(
-    new URL("../docs/daily-decisions-cases.json", import.meta.url),
+    new URL("../desktop/tests/fixtures/daily-decisions-cases.json", import.meta.url),
     "utf8",
   ),
 );

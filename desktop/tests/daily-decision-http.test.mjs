@@ -11,7 +11,7 @@ import { createDefaultConfig } from '../lib/store/config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'daily-decisions-cases.json'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, 'fixtures', 'daily-decisions-cases.json'), 'utf8'),
 );
 
 const TEST_KEY = 'SYNTHETIC_TEST_KEY_987654321_AIzaSecretDoNotLeak';

@@ -4,7 +4,7 @@
 
 > 在 Windows 源码工作区执行本文第 1 至 8 节，按第 7 节的顺序交付可运行代码、测试和使用说明。旧版精细批阅继续作为默认路径。第一版做完极速、智能、套印位置复用、人工复核和离线验收。第 9 节的真实试点评估与后续优化单独报告。不要使用现有学生试卷或密钥做联网测试。
 
-配套文件 [daily-decisions-cases.json](./daily-decisions-cases.json) 提供同一张七空试卷的模拟输入、乱序上游响应、两种模式的期望结果。建议先据此写测试。文中的文件路径相对仓库根目录，模块表中另有说明。
+配套文件 [daily-decisions-cases.json](../../desktop/tests/fixtures/daily-decisions-cases.json) 提供同一张七空试卷的模拟输入、乱序上游响应、两种模式的期望结果。建议先据此写测试。文中的文件路径相对仓库根目录，模块表中另有说明。
 
 ## 1. 老师如何使用
 
@@ -28,7 +28,7 @@ Google 的 [Decisions 指南与限制](https://aistudio.google.com/docs/decision
 
 采用 [REST choice 问题](https://aistudio.google.com/api-reference/decisions) 把一个空映射到一个明确分档。`choice` 返回选项、各项概率和最高概率。`score` 返回各等级的加权期望，可能落在教师未允许的分值之间。`unknown` 是独立选项，即使置信度高也不能当零分。分档概率仅用于分流，不能当成实测正确率。
 
-先读 [现有子系统约束](../desktop/DEVELOPMENT.md#45b-逐空子系统分层d01d02)、[批次控制](../desktop/public/daily/batch.js)、[后端单页评分](../desktop/lib/daily-grade.mjs)、[原生 Decisions 适配](../desktop/engine/adapters/models/gemini/decisions.js) 和 [HTTP 旧契约测试](../desktop/tests/http-contracts.test.mjs)。以下路径相对 `desktop/`。
+先读 [现有子系统约束](../../desktop/DEVELOPMENT.md#45b-逐空子系统分层d01d02)、[批次控制](../../desktop/public/daily/batch.js)、[后端单页评分](../../desktop/lib/daily-grade.mjs)、[原生 Decisions 适配](../../desktop/engine/adapters/models/gemini/decisions.js) 和 [HTTP 旧契约测试](../../desktop/tests/http-contracts.test.mjs)。以下路径相对 `desktop/`。
 
 | 文件 | 任务 |
 | --- | --- |
@@ -112,7 +112,7 @@ Google 的 [Decisions 指南与限制](https://aistudio.google.com/docs/decision
 | 选择 `partial` 或 `unknown`，无论置信度 | `human / partial` 或 `human / unknown` | 加入复核集合 |
 | 明确数值但低于阈值 | `human / low_confidence` | 加入复核集合，保留数值候选 |
 
-智能模式复核集合为空时立即返回。否则按原顺序把疑难空对应的**原始行**用换行符连接，调用一次 [gradeDailyPage](../desktop/lib/daily-grade.mjs)，传同一张整页图、子集 `rulesText`、`fixedPositions: true`、相同配置快照、fetcher 和 signal。只给复核模型看题目规则与图片，隐藏快判结论、概率及其余评分行。可在原函数新增仅子集调用使用的可选提示，强调按原始题号查找、逐空独立判分、遵守显式分档和无法辨认给 -1。保持旧调用提示及输出不变。
+智能模式复核集合为空时立即返回。否则按原顺序把疑难空对应的**原始行**用换行符连接，调用一次 [gradeDailyPage](../../desktop/lib/daily-grade.mjs)，传同一张整页图、子集 `rulesText`、`fixedPositions: true`、相同配置快照、fetcher 和 signal。只给复核模型看题目规则与图片，隐藏快判结论、概率及其余评分行。可在原函数新增仅子集调用使用的可选提示，强调按原始题号查找、逐空独立判分、遵守显式分档和无法辨认给 -1。保持旧调用提示及输出不变。
 
 **这里节省的是复核题量。** 首版复核仍发送整页，固定落笔点无法提供完整答题区域。以后有可靠的区域框和配准后再评估局部裁切。
 
@@ -210,7 +210,7 @@ Google 的 [Decisions 指南与限制](https://aistudio.google.com/docs/decision
 
 ### 离线固定样例
 
-测试从 [七空样例](./daily-decisions-cases.json) 读取 `request`，注入合成图片 Data URL，分别覆盖 `mode`。临时配置设为 Google、非真实测试密钥、仓库默认模型。`decisionResponse` 直接作为 `/v1beta/decisions` 响应。`reviewPayload` 需序列化为生成式接口 `candidates[0].content.parts[0].text`，设置 `finishReason: "STOP"`。意外网络请求令测试失败。样例中的 `positions` 只在前端用。
+测试从 [七空样例](../../desktop/tests/fixtures/daily-decisions-cases.json) 读取 `request`，注入合成图片 Data URL，分别覆盖 `mode`。临时配置设为 Google、非真实测试密钥、仓库默认模型。`decisionResponse` 直接作为 `/v1beta/decisions` 响应。`reviewPayload` 需序列化为生成式接口 `candidates[0].content.parts[0].text`，设置 `finishReason: "STOP"`。意外网络请求令测试失败。样例中的 `positions` 只在前端用。
 
 | 原空号 | 证据 | 极速 | 智能 |
 | --- | --- | --- | --- |
