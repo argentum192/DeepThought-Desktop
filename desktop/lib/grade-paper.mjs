@@ -73,31 +73,49 @@ export async function gradePaper({
   }
 
   const summary = bundle.summary;
-  // History and grade-record persistence handle failures independently.
-  await store.appendHistory(summary).catch((err) => {
-    console.error('[store] appendHistory failed:', err?.message || err);
+  // A legitimate human review is not an upstream request failure. Preserve
+  // partial first passes, but never replace a committed paper with one.
+  const failures = bundle.results.filter(
+    (r) => r.status === 'error' || r.route === 'error' || r.reviewError || r.carbonError,
+  );
+  const rejectFailure = () => ({
+    status: 'rejected',
+    reason: 'model_failed',
+    failedQuestions: failures.map((r) => r.question || r.id),
   });
+  if (failures.length === bundle.results.length) return rejectFailure();
 
   let persisted = false;
   let persistError = '';
   if (sourceFile) {
     try {
-      await store.upsertGradeRecord(folderKey, {
-        fileName: sourceFile,
-        mtimeMs: Number(meta.sourceMtimeMs) || 0,
-        paperCode,
-        pageSide,
-        templateId: summary.templateId,
-        templateName: summary.templateName,
-        totalMs,
-        questions: summary.questions.map((q) => ({ ...q, manualScore: null })),
-      });
+      await store.upsertGradeRecord(
+        folderKey,
+        {
+          fileName: meta.sourceFile,
+          mtimeMs: Number(meta.sourceMtimeMs) || 0,
+          ...(meta.pairing ? { pairing: meta.pairing } : {}),
+          paperCode,
+          pageSide,
+          templateId: summary.templateId,
+          templateName: summary.templateName,
+          totalMs,
+          questions: summary.questions.map((q) => ({ ...q, manualScore: null })),
+        },
+        { protectExisting: failures.length > 0 },
+      );
       persisted = true;
     } catch (err) {
+      // Do not let the browser retry an unguarded write on a failed regrade.
+      if (failures.length) return rejectFailure();
       persistError = err?.message || '评分记录写入失败';
       console.error('[store] upsertGradeRecord failed:', persistError);
     }
   }
+
+  await store.appendHistory(summary).catch((err) => {
+    console.error('[store] appendHistory failed:', err?.message || err);
+  });
 
   return {
     status: 'complete',

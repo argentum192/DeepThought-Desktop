@@ -67,6 +67,7 @@ export function registerGradingRoutes(
         sourceMtimeMs: body.sourceMtimeMs,
         paperCode: body.paperCode,
         pageSide: body.pageSide,
+        pairing: body.pairing,
         templateId: body.templateId,
         templateName: body.templateName,
         folderKey: body.folderKey,
@@ -92,7 +93,9 @@ export function registerGradingRoutes(
       ) {
         writeLine({
           type: 'error',
-          error: '评分结果不完整或题目对应关系异常，已拒绝提交残卷',
+          error: outcome.reason === 'model_failed'
+            ? `第 ${outcome.failedQuestions.join('、')} 题模型请求失败，本次未提交，原成绩与人工分保留。请检查模型连接或单题重试。`
+            : '评分结果不完整或题目对应关系异常，已拒绝提交残卷',
         });
       }
       if (!res.writableEnded && !res.destroyed) res.end();

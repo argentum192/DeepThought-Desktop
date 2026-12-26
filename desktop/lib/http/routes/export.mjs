@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { sameFolder } from '../../paths.mjs';
 import { listScannedFolder } from '../../folder-service.mjs';
 import {
@@ -31,14 +32,33 @@ export function registerExportRoutes(router, { store }) {
       const body = req.method === 'POST' ? await readJsonBody(req) : {};
       files = Array.isArray(body.files) ? body.files : Object.keys(gradeRecords).map((name) => ({ name }));
     }
-    const report = buildMergedScoreReport({
+    const input = {
       files,
       firstSide: config.scanner?.firstSide,
       gradeRecords,
       templates,
       frontTemplateId: config.scanner?.frontTemplateId || '',
       backTemplateId: config.scanner?.backTemplateId || '',
-    });
+    };
+    let report;
+    try {
+      report = buildMergedScoreReport(input);
+    } catch (err) {
+      if (err.code !== 'PAIRING_CHANGED') throw err;
+      // Only acknowledge the exact queue and conflicts shown to the teacher.
+      const signature = createHash('sha256')
+        .update(JSON.stringify([folderKey, input.firstSide, files.map(f => [f.name, f.mtimeMs]), err.changes]))
+        .digest('hex');
+      if (req.headers['x-confirm-pairing'] !== signature) {
+        return sendJson(res, 409, {
+          code: err.code,
+          error: err.message,
+          changes: err.changes,
+          signature,
+        });
+      }
+      report = buildMergedScoreReport({ ...input, allowPairingChange: true });
+    }
 
     if (pathname === '/api/export/summary') {
       return sendJson(res, 200, { ok: true, folderKey, folderName, report });

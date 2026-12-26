@@ -397,6 +397,8 @@ test('A03 poll detecting mtime replacement or side shift prompts recheck and sto
     getJson: async (url) => {
       if (url.startsWith('/api/folder/files')) {
         const listing = makeListing('A', ['新插页.jpg', '卷1.jpg', '卷2.jpg']);
+        // Same original file. Only its position changes, not its timestamp.
+        listing.files[1].mtimeMs = 1000;
         return listing;
       }
       return { records: {} };
@@ -407,6 +409,7 @@ test('A03 poll detecting mtime replacement or side shift prompts recheck and sto
   const preInsertToken = h2.session.makePageToken();
   await h2.session.refreshFolderFiles({ silent: true });
   assert.equal(h2.state.pageNeedsRecheck, true);
+  assert.ok(h2.events.status.some(([msg]) => msg.includes('配对页')));
   assert.equal(h2.session.isPageTokenCurrent(preInsertToken), false);
 });
 

@@ -366,7 +366,7 @@ test('[e2e-local] W01 dynamic: BAT behavior across PATH/runtime/EXE/port scenari
     const holderScript = [
       "const http=require('http'),net=require('net'),fs=require('fs');",
       "const pipe=process.argv[1],root=process.argv[2],tok=process.argv[3];",
-      "const srv=http.createServer((q,r)=>{if(q.url==='/api/health'){r.writeHead(200,{'content-type':'application/json'});r.end(JSON.stringify({ok:true,app:'gemini-paper-grader-desktop',version:'2.2.0',platform:'win32'}));return;}r.writeHead(404);r.end();});",
+      "const srv=http.createServer((q,r)=>{if(q.url==='/api/health'){r.writeHead(200,{'content-type':'application/json'});r.end(JSON.stringify({ok:true,app:'gemini-paper-grader-desktop',version:'" + DESKTOP_VERSION + "',platform:'win32'}));return;}r.writeHead(404);r.end();});",
       "const ps=net.createServer((s)=>{let b='';s.on('data',(c)=>{b+=c;if(b.includes('\\n')){s.end(JSON.stringify({ok:true,pid:process.pid,installRoot:root,listenPort:4318})+'\\n');}});});",
       "srv.listen(4318,'127.0.0.1',()=>ps.listen(pipe,()=>process.stdout.write('READY\\n')));",
       "process.on('SIGTERM',()=>{srv.close(()=>ps.close(()=>process.exit(0)));});",

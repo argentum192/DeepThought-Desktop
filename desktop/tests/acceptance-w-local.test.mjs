@@ -272,7 +272,7 @@ test('[e2e-local] W-local (本机非干净机验证) M14 subset: unpacked progra
       fileName: firstFile.name,
       mtimeMs: firstFile.mtimeMs,
       paperCode: '001',
-      pageSide: firstFile.name.includes('1') ? 'front' : 'back',
+      pageSide: 'back', // firstSide=back, legacy record without pairing metadata
       templateId: tpl.id,
       templateName: tpl.name,
       questions: [{ id: 'q1', question: '1', maxScore: 3, score: 3, manualScore: 0, status: 'done' }],
@@ -365,6 +365,7 @@ test('[e2e-local] W-local (本机非干净机验证) M14 subset: unpacked progra
   const savedRec = Object.values(recsImp.records).find((r) => r.fileName === firstFile.name);
   assert.equal(savedRec.questions[0].manualScore, 0);
   const sumImp = await fetch(`${baseImp}/api/export/summary?folderKey=${encodeURIComponent(folderKey)}`).then((r) => r.json());
+  assert.equal(sumImp.ok, true);
   const paperImp = sumImp.report.papers.find((p) => p.frontFile === firstFile.name || p.backFile === firstFile.name);
   const manualCell = Object.values(paperImp.questionScores).find((c) => c.manual === true);
   assert.equal(manualCell.score, 0);

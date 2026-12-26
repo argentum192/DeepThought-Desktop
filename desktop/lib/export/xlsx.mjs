@@ -196,13 +196,13 @@ export function exportReportToXlsx(report) {
     });
   }
 
-  if (report.stats.gradedPapers > 0) {
+  if (report.stats.fullGradedPapers > 0) {
     s1Rows.push({ style: 0, cells: [] });
     s1Rows.push({
       style: 2,
       cells: [
         '班级平均分',
-        `已评 ${report.stats.gradedPapers} 份`,
+        `已完成 ${report.stats.fullGradedPapers} 份`,
         '',
         report.stats.avgTotal ?? '',
         '',

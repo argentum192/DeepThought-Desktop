@@ -157,7 +157,7 @@ export function sanitizeGradeRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const fileName = String(raw.fileName || raw.sourceFile || '')
     .trim()
-    .slice(0, 240);
+    .slice(0, 255);
   if (!fileName) return null;
   const sideRaw = String(raw.pageSide || '')
     .trim()
@@ -215,6 +215,16 @@ export function sanitizeGradeRecord(raw) {
       : 0,
     paperCode: normalizePaperCode(raw.paperCode),
     pageSide,
+    ...(['front', 'back'].includes(raw.pairing?.side)
+      ? {
+          pairing: {
+            side: raw.pairing.side,
+            single: raw.pairing.single === true,
+            partner: String(raw.pairing.partner || '').slice(0, 255),
+            partnerMtimeMs: Number(raw.pairing.partnerMtimeMs) || 0,
+          },
+        }
+      : {}),
     templateId: String(raw.templateId || '')
       .trim()
       .slice(0, 80),

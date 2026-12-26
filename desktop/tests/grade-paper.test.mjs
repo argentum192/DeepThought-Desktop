@@ -136,6 +136,47 @@ test('C03 gradePaper rejects pre-aborted and sparse/mismatched results with 0 pe
   assert.ok(runCalls <= 1);
 });
 
+test('整卷重评遇到鉴权失败、部分请求失败或复核失败时保留人工零分和历史记录', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pg-protect-regrade-'));
+  const app = createDesktopServer({
+    dataDir,
+    fetcher: async () => Response.json({ error: { message: 'invalid key' } }, { status: 401 }),
+  });
+  const addr = await app.listen(0);
+  t.after(async () => {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const { store } = app;
+  await store.saveConfig(baseConfig());
+  const meta = { folderKey: '__local__', sourceFile: '1.jpg', sourceMtimeMs: 100 };
+  const items = makeItems();
+  const old = await store.upsertGradeRecord(meta.folderKey, {
+    fileName: meta.sourceFile, mtimeMs: 100,
+    questions: items.map(({ questionDef }) => ({ ...questionDef, score: 2, manualScore: 0 })),
+  });
+  const response = await postJson(`http://127.0.0.1:${addr.port}`, '/api/grade/paper', { ...meta, items });
+  const events = response.text.trim().split('\n').map((line) => JSON.parse(line));
+  assert.equal(events.at(-1).type, 'error');
+  assert.match(events.at(-1).error, /模型请求失败/);
+  assert.equal(events.some(e => e.type === 'complete'), false);
+  const run = (failed) => gradePaper({
+    items, meta, config: baseConfig(), store,
+    runQuestions: async () => [
+      { id: 'q1', question: '1', maxScore: 3, score: 3, status: 'full' },
+      { id: 'q2', question: '2', maxScore: 3, score: null, status: 'needs_review', ...failed },
+    ],
+  });
+  for (const failed of [{ status: 'error' }, { reviewError: '503' }, { carbonError: 'timeout' }]) {
+    assert.equal((await run(failed)).reason, 'model_failed');
+    assert.deepEqual((await store.loadGradeRecords(meta.folderKey))[meta.sourceFile], old);
+    assert.deepEqual(await store.loadHistory(10), []);
+  }
+  // A genuine uncertainty is a valid result, not a transport failure.
+  assert.equal((await run({})).persisted, true);
+  assert.equal((await store.loadHistory(10)).length, 1);
+});
+
 test('C03 gradePaper abort signal during run is checked at commit gate and never persists partial work', async () => {
   const ctrl = new AbortController();
   const store = fakeStore();

@@ -50,11 +50,11 @@ export function exportReportToCsv(report) {
   }
 
   // Summary statistics footer rows
-  if (report.stats.gradedPapers > 0) {
+  if (report.stats.fullGradedPapers > 0) {
     rows.push([]);
     rows.push([
       '平均分',
-      `已评 ${report.stats.gradedPapers} 份`,
+      `已完成 ${report.stats.fullGradedPapers} 份`,
       '',
       report.stats.avgTotal ?? '',
       '',

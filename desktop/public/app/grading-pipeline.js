@@ -63,6 +63,7 @@ export function createGradingPipeline(deps) {
         templateId: tpl?.id || state.activeScanMeta?.matchedTemplateId || '',
         templateName: tpl?.name || 'AI 自动切分试卷',
         pageSide: meta?.matchedSide || inferTemplateSide(tpl) || '',
+        pairing: meta?.pairing,
         rotation: state.paperRotation,
         padding: Number(state.config?.scanner?.cropPadding ?? 0.012),
         paperCanvas: state.paperCanvas,

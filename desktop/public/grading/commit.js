@@ -178,6 +178,7 @@ export function createCommitCoordinator({
       fileName: run.fileName,
       mtimeMs: run.mtimeMs || 0,
       pageSide: run.pageSide || '',
+      ...(run.pairing ? { pairing: run.pairing } : {}),
       templateId: run.templateId || '',
       templateName: run.templateName || 'AI 自动切分试卷',
       totalMs: run.totalMs || null,
@@ -308,7 +309,7 @@ export function createCommitCoordinator({
       no_questions: '未识别到题目',
       stale: '页面或旋转状态已变化',
     };
-    hooks.setStatus?.(`重评未完成（${labels[reason] || reason}），已保留上次已提交成绩与人工分。`, 'error');
+    hooks.setStatus?.(run.failureMessage || `重评未完成（${labels[reason] || reason}），已保留上次已提交成绩与人工分。`, 'error');
     return { restored: true };
   }
 

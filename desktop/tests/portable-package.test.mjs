@@ -196,6 +196,14 @@ test("W06 build scripts pure ASCII, runtime manifest pinned, desktop version and
   );
   assert.equal(lock.version, DESKTOP_VERSION, "lockfile version matches");
   assert.equal(lock.packages[""].version, DESKTOP_VERSION, "lockfile root package version matches");
+  const launcher = fs.readFileSync(
+    path.join(DESKTOP_DIR, "windows", "paper_grader_launcher.cpp"), "utf8",
+  );
+  assert.equal(
+    launcher.match(/^#define PG_DESKTOP_VERSION "([^"]+)"/m)?.[1],
+    DESKTOP_VERSION,
+    "launcher fallback version matches DESKTOP_VERSION",
+  );
   assert.equal(pkg.scripts.desktop, "node desktop/server.mjs");
   assert.ok(
     pkg.scripts["desktop:build:win"].includes("scripts/build-desktop-win.ps1"),

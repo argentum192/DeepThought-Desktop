@@ -600,14 +600,14 @@ test('C01 export: local and folder inputs, folder switch 409, content-type/dispo
     body: {
       folderKey: '__local__',
       records: [
-        { fileName: 'local-front.jpg', mtimeMs: 100, pageSide: 'front', questions: [{ id: 'q1', question: '1', maxScore: 4, score: 4 }] },
-        { fileName: 'local-back.jpg', mtimeMs: 100, pageSide: 'back', questions: [{ id: 'q1', question: '1', maxScore: 4, score: 3, manualScore: 0 }] },
+        { fileName: 'local-1-front.jpg', mtimeMs: 100, pageSide: 'front', questions: [{ id: 'q1', question: '1', maxScore: 4, score: 4 }] },
+        { fileName: 'local-2-back.jpg', mtimeMs: 100, pageSide: 'back', questions: [{ id: 'q1', question: '1', maxScore: 4, score: 3, manualScore: 0 }] },
       ],
     },
   });
   const localSummary = await api(base, '/api/export/summary?folderKey=__local__', {
     method: 'POST',
-    body: { files: [{ name: 'local-front.jpg', mtimeMs: 100 }, { name: 'local-back.jpg', mtimeMs: 100 }] },
+    body: { files: [{ name: 'local-1-front.jpg', mtimeMs: 100 }, { name: 'local-2-back.jpg', mtimeMs: 100 }] },
   });
   assert.equal(localSummary.status, 200);
   assert.equal(localSummary.json.ok, true);
@@ -665,7 +665,7 @@ test('C01 export: local and folder inputs, folder switch 409, content-type/dispo
   // Local POST scores CSV with explicit files list.
   const localCsv = await api(base, '/api/export/scores?format=csv&folderKey=__local__', {
     method: 'POST',
-    body: { files: [{ name: 'local-front.jpg', mtimeMs: 100 }, { name: 'local-back.jpg', mtimeMs: 100 }] },
+    body: { files: [{ name: 'local-1-front.jpg', mtimeMs: 100 }, { name: 'local-2-back.jpg', mtimeMs: 100 }] },
   });
   assert.equal(localCsv.status, 200);
   assert.ok(localCsv.text.includes('001,'));

@@ -1,12 +1,19 @@
 import { normalizeFolderKey, sanitizeGradeRecord } from './normalize.mjs';
 
-export const MAX_FOLDER_BUCKETS = 30;
-
-function trimBucketMap(safeAll) {
-  const keys = Object.keys(safeAll);
-  if (keys.length > MAX_FOLDER_BUCKETS) {
-    for (const oldKey of keys.slice(0, keys.length - MAX_FOLDER_BUCKETS)) delete safeAll[oldKey];
+// Manual edits and legacy clients may send a record without the original scan pairing.
+function saveInBucket(bucket, clean, protectExisting = false) {
+  const previous = bucket[clean.fileName];
+  const sameFile = previous && (!clean.mtimeMs || !previous.mtimeMs || clean.mtimeMs === previous.mtimeMs);
+  if (protectExisting && sameFile && previous.questions?.length) {
+    throw Object.assign(new Error('模型请求失败，已保留原成绩和人工分'), {
+      code: 'REGRADE_FAILED',
+    });
   }
+  if (sameFile && !clean.pairing) {
+    if (previous.pairing) clean.pairing = previous.pairing;
+    else if (previous.pageSide) clean.pageSide = previous.pageSide;
+  }
+  bucket[clean.fileName] = clean;
 }
 
 export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson, withFileLock }) {
@@ -21,7 +28,7 @@ export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson,
       });
     },
 
-    async upsertGradeRecord(folderKey, rawRecord) {
+    async upsertGradeRecord(folderKey, rawRecord, { protectExisting = false } = {}) {
       return withFileLock(gradeRecordsFile, async () => {
         const clean = sanitizeGradeRecord(rawRecord);
         if (!clean) throw Object.assign(new Error('评分记录无效'), { statusCode: 400 });
@@ -29,9 +36,8 @@ export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson,
         const all = await readJson(gradeRecordsFile, {});
         const safeAll = all && typeof all === 'object' ? { ...all } : {};
         const bucket = safeAll[key] && typeof safeAll[key] === 'object' ? { ...safeAll[key] } : {};
-        bucket[clean.fileName] = clean;
+        saveInBucket(bucket, clean, protectExisting);
         safeAll[key] = bucket;
-        trimBucketMap(safeAll);
         await writeJson(gradeRecordsFile, safeAll);
         return clean;
       });
@@ -57,10 +63,9 @@ export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson,
         const safeAll = all && typeof all === 'object' ? { ...all } : {};
         const bucket = safeAll[key] && typeof safeAll[key] === 'object' ? { ...safeAll[key] } : {};
         for (const clean of cleaned) {
-          bucket[clean.fileName] = clean;
+          saveInBucket(bucket, clean);
         }
         safeAll[key] = bucket;
-        trimBucketMap(safeAll);
         await writeJson(gradeRecordsFile, safeAll);
         return { count: cleaned.length, records: bucket };
       });

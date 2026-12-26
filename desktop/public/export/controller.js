@@ -27,6 +27,7 @@ export function createExportController({
     a.remove();
   },
   cancelAutoNext = () => {},
+  confirmPairing = (message) => globalThis.confirm?.(message) === true,
   setStatus = () => {},
   view,
 } = {}) {
@@ -34,6 +35,7 @@ export function createExportController({
 
   let dialogOpen = false;
   let reqSeq = 0;
+  let confirmedPairing = '';
 
   function isCurrent(seq) {
     return dialogOpen && reqSeq === seq;
@@ -59,6 +61,25 @@ export function createExportController({
     });
   }
 
+  async function requestExport(request, url, isValid) {
+    const opts = exportOptions();
+    const send = () => request(url, confirmedPairing
+      ? { ...opts, headers: { ...opts.headers, 'X-Confirm-Pairing': confirmedPairing } }
+      : opts);
+    try {
+      return await send();
+    } catch (err) {
+      const data = err.data;
+      if (data?.code !== 'PAIRING_CHANGED' || !isValid()) throw err;
+      const lines = data.changes.map(({ fileName, reason, current }) =>
+        `${fileName}：${reason}（当前配对：${current.partner || '无'}）`);
+      const message = `有 ${lines.length} 页的扫描配对发生变化，可能合并不同学生的成绩。\n${lines.join('\n')}\n\n请核对原卷。确认本次按当前顺序汇总和导出？取消后可恢复扫描文件或调整首面设置。`;
+      if (!confirmPairing(message) || !isValid()) throw err;
+      confirmedPairing = data.signature;
+      return send();
+    }
+  }
+
   function jumpToFile(fileName) {
     if (!dialogOpen) return;
     const target = getQueueFiles().find((f) => f.name === fileName);
@@ -81,9 +102,10 @@ export function createExportController({
         return false;
       }
       const folderKey = check.context.folderKey;
-      const res = await apiJsonImpl(
+      const res = await requestExport(
+        apiJsonImpl,
         `/api/export/summary?folderKey=${encodeURIComponent(folderKey)}`,
-        exportOptions(),
+        () => isCurrent(mySeq) && check.isStillCurrent(),
       );
       if (!isCurrent(mySeq) || !check.isStillCurrent()) return false;
       view.renderReport({
@@ -94,7 +116,10 @@ export function createExportController({
       return true;
     } catch (err) {
       if (!isCurrent(mySeq)) return false;
-      if (err?.status === 409) {
+      if (err?.data?.code === 'PAIRING_CHANGED') {
+        view.renderError(err.message);
+        setStatus(err.message, 'error');
+      } else if (err?.status === 409) {
         view.renderError('扫描目录已变化（HTTP 409），请重新读取/刷新目录后再汇总');
         setStatus('目录已变化（409），请刷新列表或重新读取目录', 'error');
       } else {
@@ -105,6 +130,7 @@ export function createExportController({
   }
 
   function open() {
+    confirmedPairing = '';
     cancelAutoNext({ reason: '正在查看成绩汇总，已取消本张自动切换。' });
     const dlg = view.getDialog();
     if (!dlg) return Promise.resolve(false);
@@ -114,6 +140,7 @@ export function createExportController({
   }
 
   function close() {
+    confirmedPairing = '';
     dialogOpen = false;
     reqSeq += 1;
     view.close(view.getDialog());
@@ -128,8 +155,10 @@ export function createExportController({
     const folderKey = check.context.folderKey;
     const url = `/api/export/scores?format=${encodeURIComponent(format)}&folderKey=${encodeURIComponent(folderKey)}`;
     try {
-      const blob = await apiBlobImpl(url, exportOptions());
-      if (!check.isStillCurrent()) return false;
+      const seq = reqSeq;
+      const valid = () => seq === reqSeq && check.isStillCurrent();
+      const blob = await requestExport(apiBlobImpl, url, valid);
+      if (!valid()) return false;
       const objectUrl = urlApi.createObjectURL(blob);
       anchorDownload(objectUrl, `${getFolderName() || '试卷'}-成绩单.${format}`);
       setTimer(() => {
@@ -140,7 +169,10 @@ export function createExportController({
       setStatus(`正在导出${format === 'csv' ? ' CSV ' : ' Excel (.xlsx) '}成绩单…`, 'ok');
       return true;
     } catch (err) {
-      if (err?.status === 409) {
+      if (err?.data?.code === 'PAIRING_CHANGED') {
+        view.renderError(err.message);
+        setStatus(err.message, 'error');
+      } else if (err?.status === 409) {
         setStatus('目录已变化（HTTP 409），请重新读取扫描目录后再导出', 'error');
       } else {
         setStatus('成绩导出失败，请重试', 'error');
@@ -168,6 +200,7 @@ export function createExportController({
       if (e.target === dlg) close();
     });
     on(dlg, 'close', () => {
+      confirmedPairing = '';
       dialogOpen = false;
       reqSeq += 1;
     });

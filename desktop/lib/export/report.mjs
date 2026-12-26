@@ -1,4 +1,4 @@
-import { scanOrder, singleScanSide } from '../../public/scan-order.js';
+import { scanOrder, scanPairing, singleScanSide } from '../../public/scan-order.js';
 import { effectiveScore, round1 } from '../../public/shared/scores.js';
 import { naturalNameCompare } from '../folder-service.mjs';
 
@@ -21,12 +21,13 @@ export function formatSideLabel(side) {
   return '未定';
 }
 
-function makeQuestionColumnMeta(side, q, sideHasCollision) {
+function makeQuestionColumnMeta(side, q, sideHasCollision, occurrence) {
   const qNum = String(q.question || '').trim() || '未命名';
   const maxScore = Number(q.maxScore) || 0;
   const sidePrefix = side === 'front' ? '正' : side === 'back' ? '背' : '';
-  const key = sideHasCollision && sidePrefix ? `${side}:${qNum}` : `${side || 'any'}:${qNum}`;
-  const labelBase = sideHasCollision && sidePrefix ? `${sidePrefix}-${qNum}` : qNum;
+  const key = occurrence === 1 ? `${side}:${qNum}` : `${side}#${occurrence}:${qNum}`;
+  const prefix = sideHasCollision && sidePrefix ? `${sidePrefix}-` : '';
+  const labelBase = prefix + qNum + (occurrence > 1 ? `（第${occurrence}项）` : '');
   const header = maxScore > 0 ? `${labelBase} (${round1(maxScore)}分)` : labelBase;
   return {
     key,
@@ -38,6 +39,24 @@ function makeQuestionColumnMeta(side, q, sideHasCollision) {
   };
 }
 
+function pairingChange(record, current) {
+  const old = record.pairing;
+  const side = old?.side || normalizePageSide(record.pageSide);
+  if ((side === 'front' || side === 'back') && side !== current.side) {
+    return `${formatSideLabel(side)}变为${formatSideLabel(current.side)}`;
+  }
+  if (!old) return '';
+  if (old.single !== current.single) return '单面与双面模式发生变化';
+  // An odd trailing sheet can acquire its missing side as scanning continues.
+  if (old.partner && old.partner !== current.partner) {
+    return `配对页从「${old.partner}」变为「${current.partner || '缺面'}」`;
+  }
+  if (old.partnerMtimeMs && current.partnerMtimeMs && old.partnerMtimeMs !== current.partnerMtimeMs) {
+    return `配对页「${current.partner}」已更新`;
+  }
+  return '';
+}
+
 export function buildMergedScoreReport({
   files = [],
   firstSide = 'front',
@@ -45,12 +64,14 @@ export function buildMergedScoreReport({
   templates = [],
   frontTemplateId = '',
   backTemplateId = '',
+  allowPairingChange = false,
 } = {}) {
   const templatesById = new Map((templates || []).map((t) => [t.id, t]));
   const single = singleScanSide(firstSide);
   const isPairedMode = !single;
   const pagesPerPaper = single ? 1 : 2;
-  const pages = scanOrder(files, firstSide).map((file) => {
+  const changes = [];
+  const pages = scanOrder(files, firstSide).map((file, i, ordered) => {
     const fileName = file.name;
     const saved = gradeRecords[fileName];
     const rec = saved && (!file.mtimeMs || !saved.mtimeMs || file.mtimeMs === saved.mtimeMs) ? saved : null;
@@ -61,6 +82,11 @@ export function buildMergedScoreReport({
     const templateName = rec?.templateName || tpl?.name || '';
 
     const questions = Array.isArray(rec?.questions) ? rec.questions : [];
+    if (questions.length && !allowPairingChange) {
+      const current = scanPairing(ordered, i);
+      const reason = pairingChange(rec, current);
+      if (reason) changes.push({ fileName, reason, current });
+    }
     let earned = 0;
     let maxTotal = 0;
     let unresolved = 0;
@@ -90,7 +116,7 @@ export function buildMergedScoreReport({
       templateId,
       templateName,
       graded,
-      earned: graded ? round1(earned) : null,
+      earned: questions.length > unresolved ? round1(earned) : null,
       maxTotal: graded
         ? round1(maxTotal)
         : tpl
@@ -104,32 +130,50 @@ export function buildMergedScoreReport({
     };
   });
 
+  if (changes.length) {
+    throw Object.assign(new Error('扫描配对已变化，请先核对受影响的试卷'), {
+      code: 'PAIRING_CHANGED', statusCode: 409, changes,
+    });
+  }
+
   // Determine canonical ordered question columns:
   // 1) Front template questions (if configured), then Back template questions (if configured)
   // 2) Any additional graded questions observed in records
   const rawCols = [];
-  const seenSideQ = new Set();
+  const groups = new Map();
+  const pageColumns = new Map();
   const qNumSides = new Map(); // qNum -> Set(side)
 
-  const registerCol = (side, q) => {
-    const qNum = String(q?.question || '').trim();
-    if (!qNum) return;
-    const normSide = side || '';
-    const key = `${normSide}:${qNum}`;
-    if (!qNumSides.has(qNum)) qNumSides.set(qNum, new Set());
-    if (normSide) qNumSides.get(qNum).add(normSide);
-    if (seenSideQ.has(key)) return;
-    seenSideQ.add(key);
-    rawCols.push({ side: normSide, question: qNum, maxScore: Number(q.maxScore) || 0 });
+  // Match repeated labels by stable question id first. For legacy records
+  // without matching ids, assign each occurrence its own unused column.
+  const registerQuestions = (side, questions) => {
+    const used = new Set();
+    return questions.map((q) => {
+      const qNum = String(q.question || '').trim() || '未命名';
+      const key = `${side}:${qNum}`;
+      if (!qNumSides.has(qNum)) qNumSides.set(qNum, new Set());
+      qNumSides.get(qNum).add(side);
+      if (!groups.has(key)) groups.set(key, []);
+      const group = groups.get(key);
+      let col = group.find((c) => q.id && c.id === q.id && !used.has(c))
+        || group.find((c) => !used.has(c));
+      if (!col) {
+        col = { side, id: q.id, question: qNum, maxScore: q.maxScore, occurrence: group.length + 1 };
+        group.push(col);
+        rawCols.push(col);
+      }
+      used.add(col);
+      return col;
+    });
   };
 
   const frontTpl = frontTemplateId ? templatesById.get(frontTemplateId) : null;
   const backTpl = backTemplateId ? templatesById.get(backTemplateId) : null;
   if (frontTpl && single !== 'back') {
-    for (const q of frontTpl.questions || []) registerCol('front', q);
+    registerQuestions('front', frontTpl.questions || []);
   }
   if (backTpl && single !== 'front') {
-    for (const q of backTpl.questions || []) registerCol('back', q);
+    registerQuestions('back', backTpl.questions || []);
   }
 
   // Also include graded questions not covered by front/back templates (sorted front -> single -> back, then natural qNum)
@@ -140,19 +184,15 @@ export function buildMergedScoreReport({
     return naturalNameCompare(a.fileName, b.fileName);
   });
   for (const p of extraPages) {
-    for (const q of p.questions) registerCol(p.side, q);
+    pageColumns.set(p, registerQuestions(p.side, p.questions));
   }
 
   const columns = rawCols.map((c) => {
     const sidesForNum = qNumSides.get(c.question);
     const hasCollision = Boolean(sidesForNum && sidesForNum.size > 1);
-    return makeQuestionColumnMeta(c.side, c, hasCollision);
+    c.meta = makeQuestionColumnMeta(c.side, c, hasCollision, c.occurrence);
+    return c.meta;
   });
-  const colBySideQ = new Map(columns.map((c) => [`${c.side}:${c.qNum}`, c]));
-  const colByQNum = new Map();
-  for (const c of columns) {
-    if (!colByQNum.has(c.qNum)) colByQNum.set(c.qNum, c);
-  }
 
   const buildPaperRow = (memberPages) => {
     const paperCode = memberPages[0].paperCode;
@@ -169,25 +209,22 @@ export function buildMergedScoreReport({
 
     for (const p of memberPages) {
       if (p.graded) gradedPageCount++;
-      for (const q of p.questions) {
-        const qNum = String(q.question || '').trim();
-        const col = colBySideQ.get(`${p.side || ''}:${qNum}`) || colByQNum.get(qNum);
+      for (const [i, q] of p.questions.entries()) {
+        const col = pageColumns.get(p)[i].meta;
         const eff = effectiveScore(q);
         const m = Number(q.maxScore) || 0;
         maxTotal += m;
         if (Number.isFinite(eff)) {
           totalScore += eff;
         } else {
-          unresolvedQuestions.push(col ? col.label : qNum);
+          unresolvedQuestions.push(col.label);
         }
-        if (col) {
-          questionScores[col.key] = {
-            score: eff,
-            maxScore: round1(m),
-            status: q.status || (Number.isFinite(eff) ? 'scored' : 'needs_review'),
-            manual: Number.isFinite(q.manualScore),
-          };
-        }
+        questionScores[col.key] = {
+          score: eff,
+          maxScore: round1(m),
+          status: q.status || (Number.isFinite(eff) ? 'scored' : 'needs_review'),
+          manual: Number.isFinite(q.manualScore),
+        };
       }
     }
 
@@ -202,10 +239,10 @@ export function buildMergedScoreReport({
       gradingStatus = '已完成';
     }
 
-    const totalRounded = gradedPageCount > 0 ? round1(totalScore) : null;
+    const totalRounded = memberPages.some((p) => Number.isFinite(p.earned)) ? round1(totalScore) : null;
     const maxRounded = round1(maxTotal);
     const scoreRate =
-      totalRounded !== null && maxRounded > 0
+      gradingStatus === '已完成' && totalRounded !== null && maxRounded > 0
         ? Math.round((totalRounded / maxRounded) * 1000) / 10
         : null;
 
@@ -237,8 +274,8 @@ export function buildMergedScoreReport({
     papers.push(buildPaperRow(pages.slice(i, i + pagesPerPaper)));
   }
 
-  // Class summary statistics (over graded papers with numeric totalScore)
-  const scoredPapers = papers.filter((p) => Number.isFinite(p.totalScore));
+  // Keep progress distinct from final results, including per-question averages.
+  const scoredPapers = papers.filter((p) => p.gradingStatus === '已完成');
   const totals = scoredPapers.map((p) => p.totalScore);
   const avgTotal = totals.length ? round1(totals.reduce((s, v) => s + v, 0) / totals.length) : null;
   const maxEarned = totals.length ? Math.max(...totals) : null;
@@ -250,7 +287,7 @@ export function buildMergedScoreReport({
   for (const col of columns) {
     let sum = 0;
     let cnt = 0;
-    for (const p of papers) {
+    for (const p of scoredPapers) {
       const cell = p.questionScores[col.key];
       if (cell && Number.isFinite(cell.score)) {
         sum += cell.score;
@@ -277,8 +314,10 @@ export function buildMergedScoreReport({
       totalFiles: pages.length,
       totalPapers: papers.length,
       completePapers: papers.filter((p) => p.pageCount === pagesPerPaper).length,
-      gradedPapers: scoredPapers.length,
-      fullGradedPapers: papers.filter((p) => p.gradingStatus === '已完成').length,
+      gradedPapers: papers.filter((p) => p.gradedPageCount > 0).length,
+      fullGradedPapers: scoredPapers.length,
+      pendingPapers: papers.filter((p) => p.unresolvedQuestions.length > 0).length,
+      partialPapers: papers.filter((p) => p.gradingStatus === '部分已评').length,
       unrecognizedCount: 0,
       needsReviewCodeCount: 0,
       avgTotal,

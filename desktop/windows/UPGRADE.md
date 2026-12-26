@@ -31,7 +31,7 @@
 同一台电脑升级最简单、最不容易出错的办法是**不要原地覆盖，而是解压到新目录后复制数据副本**：
 
 1. 按第 3 节退出旧服务（确认 `4318` 已释放），并先把旧目录的 `desktop\data\` 整个文件夹**复制备份**到安全位置。
-2. 将新版 ZIP 完整解压到一个**全新目录**（例如 `D:/PaperGrader-2.2.0/`，路径可含中文与空格）。刚解压的新目录里**没有** `desktop\data\`。
+2. 将新版 ZIP 完整解压到一个**全新目录**（例如 `D:/PaperGrader-2.2.1/`，路径可含中文与空格）。刚解压的新目录里**没有** `desktop\data\`。
 3. 把旧目录（或第 1 步备份位置）的 `desktop\data\` 文件夹整个**复制**到新目录下的 `desktop\data\`（连同 `.bak` 和 `daily-usage\`）。
 4. **同一台电脑**上的逐空批阅 IndexedDB 存在 `%LOCALAPPDATA%\GeminiPaperGraderDesktop\Profile`，源地址仍是 `http://127.0.0.1:4318`，因此**不用搬动 Profile 就会自动沿用**；跨电脑换机才需要按第 1 节备份 Profile 或先导出 CSV。
 5. 双击新目录的 `PaperGrader.exe` 启动，核对扫描目录（`folderPath` 仍指向原 Windows 扫描路径）、历史成绩和人工改分（例如人工 0 分仍为 0）。确认无误后再删除旧目录（先确认数据已备份）。
@@ -39,7 +39,7 @@
 也可以用包内 `importDataToNewLocation` 函数代替手动复制第 3 步（它只复制五类 JSON 与对应 `.bak`，**不复制 `daily-usage/` 子目录**；若目标数据目录已存在五类 JSON 或 `.bak` 中任何一个文件会直接拒绝覆盖）。在**新版解压后的根目录**用 PowerShell 执行（把最后两个参数换成自己的路径）：
 
 ```powershell
-.\runtime\node.exe --input-type=module -e "import { resolve } from 'node:path'; import { importDataToNewLocation } from './desktop/lib/data-upgrade.mjs'; const [a, b] = process.argv.slice(1); if (!a || !b) throw new Error('请传入旧数据副本目录和新目录 desktop/data 两个参数'); const r = await importDataToNewLocation({ oldDataDir: resolve(a), newDataDir: resolve(b) }); console.log('已导入文件数：' + r.copied.length);" "D:/阅卷备份/旧数据副本" "D:/PaperGrader-2.2.0/desktop/data"
+.\runtime\node.exe --input-type=module -e "import { resolve } from 'node:path'; import { importDataToNewLocation } from './desktop/lib/data-upgrade.mjs'; const [a, b] = process.argv.slice(1); if (!a || !b) throw new Error('请传入旧数据副本目录和新目录 desktop/data 两个参数'); const r = await importDataToNewLocation({ oldDataDir: resolve(a), newDataDir: resolve(b) }); console.log('已导入文件数：' + r.copied.length);" "D:/阅卷备份/旧数据副本" "D:/PaperGrader-2.2.1/desktop/data"
 ```
 
 ## 5. 方式 B（可选）：原目录原地更新（只按清单替换程序文件）

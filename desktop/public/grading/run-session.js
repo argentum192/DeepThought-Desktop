@@ -122,6 +122,7 @@ export function createRunSession({
       templateId: ctx.templateId,
       templateName: ctx.templateName,
       pageSide: ctx.pageSide,
+      pairing: ctx.pairing,
       rotation: ctx.rotation,
       padding: ctx.padding,
       paperCanvas: ctx.paperCanvas,
@@ -176,6 +177,7 @@ export function createRunSession({
             sourceFile: run.fileName,
             sourceMtimeMs: run.mtimeMs,
             pageSide: run.pageSide,
+            ...(run.pairing ? { pairing: run.pairing } : {}),
             templateId: run.templateId,
             templateName: run.templateName,
             items: run.items,
@@ -200,6 +202,7 @@ export function createRunSession({
                 (!completeEvent
                   ? '评分连接中断或未收到完整结束事件，本次结果未提交。'
                   : '评分过程存在错误事件，本次结果未提交。');
+              run.failureMessage = msg;
               hooks.onStreamError?.(msg, run, {
                 reason: res?.reason || failureReason,
               });
@@ -308,7 +311,7 @@ export function createRunSession({
       );
       if (!isSingleCurrent(entry)) return { applied: false, reason: 'stale' };
 
-      const keepManual = manualVersionOf(key) !== entry.startManualVersion;
+      const keepManual = entry.forceReview || manualVersionOf(key) !== entry.startManualVersion;
       if (!keepManual) hooks.clearManualScore?.(item.id);
       hooks.setResult?.(item.id, res.result);
       hooks.updateTotalsBar?.();

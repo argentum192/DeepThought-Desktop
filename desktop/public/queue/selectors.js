@@ -1,5 +1,5 @@
 // Pure queue/template/cache selectors. All inputs explicit (never reads DOM or module state).
-import { scanOrder } from '../scan-order.js';
+import { scanOrder, scanPairing } from '../scan-order.js';
 import { computeRecordTotals } from '../shared/scores.js';
 
 export const AI_AUTO_TEMPLATE = '__ai_auto__';
@@ -73,8 +73,9 @@ export function buildCacheKey(folderKey, sourceKind, name, mtimeMs = 0, template
 export function buildQueueFiles({ folder = {}, localQueue = [], firstSide = 'front' } = {}) {
   const fromFolder = Boolean(folder.configured && !folder.missing);
   const files = fromFolder ? folder.files || [] : localQueue || [];
-  return scanOrder(files, firstSide).map((file) => ({
+  return scanOrder(files, firstSide).map((file, i, ordered) => ({
     ...file,
+    pairing: scanPairing(ordered, i),
     sourceKind: fromFolder ? 'folder' : 'local',
     key: fromFolder ? `folder:${file.name}` : `local:${file.id}`,
   }));
@@ -84,6 +85,7 @@ export function sequenceMeta(item, scanner = {}) {
   if (!item) return null;
   return {
     matchedSide: item.side,
+    ...(item.pairing ? { pairing: item.pairing } : {}),
     paperNumber: item.paperNumber,
     matchedTemplateId:
       (item.side === 'front' ? scanner?.frontTemplateId : scanner?.backTemplateId) || '',

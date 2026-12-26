@@ -202,6 +202,22 @@ test('A04 two consecutive regrades of same q1 returning out of order: latest req
   assert.equal(rig.events.setResults.length, 1);
 });
 
+test('复核详解更新模型依据，保留并保存已有的人工零分和非零分', async () => {
+  for (const manualScore of [0, 1.5]) {
+    const rig = makeRig();
+    const item = { id: 'q1', manualScore, questionDef: { id: 'q1', question: '1' } };
+    rig.state.items = [item];
+    rig.postQuestionImpl = async (body) => {
+      assert.equal(body.forceReview, true);
+      return { result: { id: 'q1', score: 3, fullReason: '补充依据' } };
+    };
+    assert.equal((await rig.runSession.regradeQuestion(item, { forceReview: true })).applied, true);
+    assert.equal(item.result.fullReason, '补充依据');
+    assert.equal(item.manualScore, manualScore);
+    assert.equal(rig.events.saved[0].manualScore, manualScore);
+  }
+});
+
 test('A04 different questions q1 and q2 regrade independently without aborting each other', async () => {
   const rig = makeRig();
   const q1 = { id: 'q1', manualScore: null, result: { score: 1 }, questionDef: { id: 'q1', question: '1' } };

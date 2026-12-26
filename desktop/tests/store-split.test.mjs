@@ -206,7 +206,7 @@ test('C05 failure recovery & concurrent config patch: failed in-lock write does 
   assert.deepEqual(pub.provider.customKeyBases, ['https://x.test/v1']);
 });
 
-test('C05 legacy data, manual protection, 30-bucket and 500-history retention with synthetic keys only', async (t) => {
+test('C05 retain all grade folders, limit scan cache to 30 and history to 500', async (t) => {
   const { dataDir, store } = await makeTempStore(t);
 
   // Legacy template read returns stored array verbatim (does not rewrite old fields) and upsert/delete work.
@@ -224,15 +224,18 @@ test('C05 legacy data, manual protection, 30-bucket and 500-history retention wi
   assert.equal(idx['x.jpg'].paperCode, '046');
   assert.equal(idx['x.jpg'].codeManual, true);
 
-  // 30 bucket rule using purely synthetic bucket keys (no filesystem directories created for keys).
+  // Real scores, including manual zero, must outlive the scan cache.
   for (let i = 0; i < 31; i++) {
-    await store.upsertGradeRecord(`合成桶_${String(i).padStart(2, '0')}`, rec('a.jpg', 1));
+    await store.upsertGradeRecord(`合成桶_${String(i).padStart(2, '0')}`, rec('a.jpg', 1, 0));
     await store.upsertScanIndexEntries(`合成索引桶_${String(i).padStart(2, '0')}`, [{ fileName: 'a.jpg', paperCode: '001' }]);
   }
+  await store.upsertGradeRecordsBatch('合成桶_31', [rec('b.jpg', 2)]);
   const rawRecords = JSON.parse(await readFile(path.join(dataDir, 'grade-records.json'), 'utf8'));
   const rawIndex = JSON.parse(await readFile(path.join(dataDir, 'scan-index.json'), 'utf8'));
-  assert.equal(Object.keys(rawRecords).length, 30);
-  assert.equal(rawRecords['合成桶_00'], undefined, 'oldest bucket evicted');
+  assert.equal(Object.keys(rawRecords).length, 32);
+  const reopened = createStore({ dataDir });
+  assert.equal((await reopened.loadGradeRecords('合成桶_00'))['a.jpg'].questions[0].manualScore, 0);
+  assert.equal((await reopened.loadGradeRecords('合成桶_31'))['b.jpg'].questions[0].score, 2);
   assert.ok(rawRecords['合成桶_30']);
   assert.equal(Object.keys(rawIndex).length, 30);
   assert.equal(rawIndex['合成索引桶_00'], undefined);

@@ -128,5 +128,6 @@ test('B03.1 full scanOrder runs before filter; filter never re-pairs or renumber
   assert.equal(sequenceMeta(queue[1], { frontTemplateId: 'tpl-f' }).matchedTemplateId, 'tpl-f');
   assert.deepEqual(getScanMetaForFile('卷10.jpg', { queueFiles: queue, scanner: { backTemplateId: 'tpl-b' } }), {
     matchedSide: 'back', paperNumber: 2, matchedTemplateId: 'tpl-b',
+    pairing: { side: 'back', single: false, partner: '', partnerMtimeMs: 0 },
   });
 });

@@ -197,9 +197,59 @@ test('buildMergedScoreReport pairs Front + Back by scan order despite legacy cod
   assert.equal(report.stats.completePapers, 2);
   assert.equal(report.stats.gradedPapers, 2);
   assert.equal(report.stats.unrecognizedCount, 0);
-  assert.equal(report.stats.avgTotal, 14.5);
+  assert.equal(report.stats.avgTotal, 15);
   assert.equal(report.stats.maxEarned, 15);
-  assert.equal(report.stats.minEarned, 14);
+  assert.equal(report.stats.minEarned, 15);
+});
+
+test('仅完成卷参与统计，已完成零分有效，待核和缺面卷不计入单题均分', () => {
+  const files = [1, 2, 3, 4, 5].map(i => ({ name: i + '.jpg' }));
+  const gradeRecords = Object.fromEntries(files.map(({ name }, i) => [
+    name, { questions: [{ question: '1', maxScore: 3, score: [null, null, 3, 3, 1][i] }] },
+  ]));
+  const single = buildMergedScoreReport({ files: [files[0], files[2]], firstSide: 'single', gradeRecords });
+  assert.equal(single.papers[0].totalScore, null);
+  assert.equal(single.pages[0].earned, null);
+  assert.equal(single.stats.avgTotal, 3);
+  assert.equal(single.stats.minEarned, 3);
+  assert.equal(single.stats.avgRate, 100);
+  assert.match(exportReportToCsv(single), /待核\(1题\),,3,,待核/);
+  gradeRecords['3.jpg'].questions[0].manualScore = 0;
+  const report = buildMergedScoreReport({ files, gradeRecords });
+  const { stats } = report;
+  assert.deepEqual([stats.fullGradedPapers, stats.partialPapers, stats.pendingPapers], [1, 1, 1]);
+  assert.deepEqual([stats.avgTotal, stats.minEarned, stats.maxEarned, stats.avgRate], [3, 3, 3, 50]);
+  assert.deepEqual(stats.questionAverages['front:1'], { avg: 0, count: 1, maxScore: 3 });
+  assert.equal(report.papers[2].totalScore, 1);
+  assert.equal(report.papers[2].scoreRate, null);
+  assert.match(exportReportToCsv(report), /平均分,已完成 1 份,,3,,50.0%/);
+});
+
+test('同面重复题号独立成列，按题目 ID 对齐，兼容无 ID 的旧成绩和人工零分', () => {
+  const first = { id: 'a', question: '1', maxScore: 3, score: 3 };
+  const second = { id: 'b', question: '1', maxScore: 2, score: 2 };
+  const report = buildMergedScoreReport({
+    firstSide: 'single',
+    files: ['1.jpg', '2.jpg', '3.jpg'].map(name => ({ name })),
+    templates: [{ id: 'front', questions: [first, second] }],
+    frontTemplateId: 'front',
+    gradeRecords: {
+      '1.jpg': { questions: [first, second] },
+      '2.jpg': { questions: [{ ...second, manualScore: 0 }, first] },
+      '3.jpg': { questions: [{ ...first, id: undefined }, { ...second, id: undefined, score: null }] },
+    },
+  });
+  const keys = report.columns.map(c => c.key);
+  assert.equal(new Set(keys).size, 2);
+  assert.deepEqual(report.papers.map(p => keys.map(k => p.questionScores[k].score)), [[3, 2], [3, 0], [3, null]]);
+  assert.equal(report.stats.questionAverages[keys[1]].avg, 1);
+  assert.deepEqual(report.papers[2].unresolvedQuestions, ['1（第2项）']);
+  const csv = exportReportToCsv(report);
+  assert.match(csv, /1 \(3分\),1（第2项） \(2分\)/);
+  assert.match(csv, /已完成,5,5,100.0%,3,2,/);
+  const xml = unzipEntries(exportReportToXlsx(report)).get('xl/worksheets/sheet1.xml');
+  assert.match(xml, /1（第2项） \(2分\)/);
+  assert.match(xml, /r="G2"[^>]*><v>3<\/v>.*r="H2"[^>]*><v>2<\/v>/);
 });
 
 test('exportReportToCsv and exportReportToXlsx emit valid Excel-ready files preserving leading zeros and scores', () => {
@@ -252,7 +302,7 @@ test('exportReportToCsv and exportReportToXlsx emit valid Excel-ready files pres
   const csv = exportReportToCsv(report);
   assert.ok(csv.startsWith('\uFEFF试卷序号,'));
   assert.ok(csv.includes('001,正反齐全,已完成,19,20,95.0%,8,11,4,4,5,6,,a.jpg,b.jpg'));
-  assert.ok(csv.includes('平均分,已评 1 份,,19'));
+  assert.ok(csv.includes('平均分,已完成 1 份,,19'));
 
   // Native XLSX OOXML zip check
   const xlsxBuf = exportReportToXlsx(report);

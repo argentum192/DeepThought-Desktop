@@ -116,5 +116,5 @@ test('B01 report layer keeps its own pairing/average rules while sharing effecti
   });
   assert.equal(report.papers.length, 1);
   assert.equal(report.papers[0].totalScore, 0, 'report still prefers manual 0 via shared effectiveScore');
-  assert.equal(report.stats.avgTotal, 0);
+  assert.equal(report.stats.avgTotal, null, 'missing back page excluded from final statistics');
 });

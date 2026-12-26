@@ -53,10 +53,15 @@ function buildInputs() {
   };
 }
 
-test('C06 report golden snapshot: pre-refactor report objects match deep-equal across 5 synthetic scenarios', () => {
+test('C06 report golden snapshot: report objects match deep-equal across 5 synthetic scenarios', () => {
   const inputs = buildInputs();
   assert.deepEqual(Object.keys(inputs), Object.keys(GOLDEN));
   for (const [name, input] of Object.entries(inputs)) {
+    if (name === 'collisionAcrossSidesAndPendingAndManualZero') {
+      // 过期卷 sorts before 卷1, shifting the stored front/back labels.
+      assert.throws(() => entryBuildReport(input), { code: 'PAIRING_CHANGED' });
+      input.allowPairingChange = true;
+    }
     const fromEntry = entryBuildReport(input);
     const fromReportMod = reportMod.buildMergedScoreReport(input);
     assert.equal(typeof fromEntry.generatedAt, 'string');
@@ -95,15 +100,18 @@ function specialCodecReport() {
     files: [{ name: 'a&"<1>.jpg' }, { name: 'b,含逗号.jpg' }, { name: 'c\n换行.jpg' }, { name: 'd.jpg' }],
     gradeRecords: {
       'a&"<1>.jpg': { templateId: 'tplF', templateName: '正<A>&"引号"', questions: [{ question: '1', maxScore: 4, score: 3, manualScore: 0, status: 'zero' }, { question: '2', maxScore: 3, score: null }] },
+      'c\n换行.jpg': { questions: [{ question: '1', maxScore: 4, score: 4 }] },
+      'd.jpg': { questions: [{ question: '1', maxScore: 6, score: 6 }] },
       'b,含逗号.jpg': { templateId: 'tplB', templateName: "背'单引号'", questions: [{ question: '1', maxScore: 6, score: 5 }, { question: '3', maxScore: 6, score: 6 }] },
     },
     templates: tpls, frontTemplateId: 'tplF', backTemplateId: 'tplB',
   });
 }
 
-test('C06 CSV codec: byte-identical SHA-256 to pre-split output, BOM, CRLF, quotes, escaping and exact column order', () => {
+test('C06 CSV codec: stable SHA-256, BOM, CRLF, quotes, escaping and exact column order', () => {
   const rep = specialCodecReport();
   const csv = entryCsv(rep);
+  assert.ok(csv.includes('平均分,已完成 1 份,,10,,100.0%'));
   const buf = Buffer.from(csv, 'utf8');
   assert.equal(crypto.createHash('sha256').update(buf).digest('hex'), CODEC_HASHES.csvSha256);
   assert.equal(buf[0], 0xef, 'starts with EF');
@@ -112,7 +120,7 @@ test('C06 CSV codec: byte-identical SHA-256 to pre-split output, BOM, CRLF, quot
   assert.equal(csv.endsWith('\r\n'), true);
   assert.ok(csv.includes('"a&""<1>.jpg"'), 'quote in file name doubled inside quoted CSV cell');
   assert.ok(csv.includes('待核'), 'null score rendered as 待核 in per-question cell');
-  assert.ok(csv.includes('平均分,已评'));
+  assert.ok(csv.includes('平均分,已完成'));
 
   // Current report sets isPairedMode=true, so hasFrontBackSplit stays true and headers keep 正面/背面 columns.
   const unpaired = entryBuildReport({ files: [{ name: 'only.jpg' }], gradeRecords: {}, templates: [] });
@@ -121,7 +129,7 @@ test('C06 CSV codec: byte-identical SHA-256 to pre-split output, BOM, CRLF, quot
   assert.equal(csvNoCols.split('\r\n')[0], '\uFEFF试卷序号,页面完整性,评阅状态,总分,满分,得分率,正面得分,背面得分,待核题号,正面文件,背面文件');
 });
 
-test('C06 XLSX codec: byte-identical SHA-256 to pre-split output and full OOXML content checks (2 sheets, headers, numeric cells, leading zeros, escaping)', () => {
+test('C06 XLSX codec: stable SHA-256 and full OOXML content checks (2 sheets, headers, numeric cells, leading zeros, escaping)', () => {
   const rep = specialCodecReport();
   const xlsx = entryXlsx(rep);
   assert.equal(xlsx.length, CODEC_HASHES.xlsxBytes);
@@ -144,6 +152,7 @@ test('C06 XLSX codec: byte-identical SHA-256 to pre-split output and full OOXML 
   assert.match(wb, /<sheet name="逐页明细" sheetId="2" r:id="rId2"\/>/);
 
   const s1 = entries.get('xl/worksheets/sheet1.xml');
+  assert.ok(s1.includes('<t>已完成 1 份</t>'));
   for (const h of ['试卷序号', '页面完整性', '评阅状态', '总分', '满分', '得分率', '正面得分', '背面得分', '待核题号', '正面文件', '背面文件']) {
     assert.ok(s1.includes(`<t>${h}</t>`), `sheet1 header contains ${h}`);
   }

@@ -1,7 +1,7 @@
 # 纸质试卷辅助阅卷台（Windows 原生桌面版）开发与架构文档
 
-**文档更新日期**：2026-12-24（W01–W07 原生迁移、A/B 前端保护、C01–C06 后端拆分与 D01–D04 逐空及收尾批次）  
-**适用版本**：Desktop `2.2.0`（版本单一来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）  
+**文档更新日期**：2026-12-26（成绩保护、配对检查与导出统计）
+**适用版本**：Desktop `2.2.1`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
 **文档用途**：面向后续开发者与编程代理，记录原生 Windows 运行架构、模块边界、接口契约、构建打包、数据升级与验收状态。
 
 > **验证状态声明**：代码、单元/集成测试、便携包构建与“外部中文空格目录解包 + 空 PATH 用包内运行时离线验证”均在开发机完成；干净 Windows x64 机器上的 M11–M16 手测属于可选强化验收（见 9.2 节），如实记录状态、不以开发机结果冒充干净机结论即可。
@@ -134,7 +134,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 - **入口 `server.mjs`（123 行）**：`createDesktopServer({ dataDir, fetcher, folderPicker, store })` 返回 `{ server, store, listen, close }`（参数、默认值与返回值完全不变）。在入口解析 `PUBLIC_DIR` 传入 `createStaticHandler`，组装 `effectiveFetcher`（未注入 `fetcher` 时用 `createProxyFetch` 读取 store 的 `proxyUrl`）与 8 组路由，统一由 `lib/http/io.mjs` 的 `handleHttpError` 处理未捕获异常。`isMain` 启动顺序：平台守卫 → `ensureDataDirWritable` → `createDesktopServer({ dataDir: DATA_DIR })` → `listen` → `startInstanceControl` → SIGINT/SIGTERM 清理退出。原超长 `handleApi` 已删除。
 - **HTTP 底座与路由组**：`lib/http/io.mjs`（45 MiB 请求上限、JSON body 解析、统一错误出口）、`lib/http/static.mjs`（MIME、防目录穿越静态文件）、`lib/http/router.mjs`（精确 `method + pathname` 匹配优先，前缀只保留 `GET /api/samples/` 与 `DELETE /api/templates/`；每请求最多命中一个处理器）。`lib/http/routes/` 下 8 个注册函数模块：`system.mjs`（health/task-packs/samples/history）、`folder.mjs`（目录与图片）、`records.mjs`（scan index 与成绩记录）、`export.mjs`（汇总与 CSV/XLSX 下载）、`daily.mjs`（逐空接口）、`templates.mjs`（模板 CRUD/layout/rubric）、`settings.mjs`（config 与 provider 测试/模型列表/导入）、`grading.mjs`（正反面分类、整卷 NDJSON、单题评分，唯一 `complete` 发送点）。
 - **整卷用例与结果保护**：`lib/grade-paper.mjs` 编排 `gradePaperQuestions`、A06 `paper-result.mjs` 校验/汇总与独立 `appendHistory`/`upsertGradeRecord` 落盘，纯数据 outcome 返回、不碰 HTTP；断连/中止/稀疏槽不写残卷。`paper-result.mjs` 与 `grading-service.mjs` 未改。
-- **存储组装与五个领域模块**：`store.mjs` 只做每实例唯一 `fileLocks` 锁表、共享 `readJson`/`writeJson`、5 域组装与旧具名导出兼容重导出；内部读改写只调 unlocked 私有闭包，避免锁内重入。底层在 `lib/store/json-file.mjs`（原子 `.tmp`+`fsync`+重试 `rename`+`.bak` 刷新/恢复、`fsOps`/`retryDelaysMs` 注入、`readJsonSafe`/`writeJsonAtomic`）与 `lib/store/normalize.mjs`（清洗与 `normalizeFolderKey`），五个领域模块为 `config.mjs`、`templates.mjs`、`history.mjs`（保留 500 条上限）、`scan-index.mjs`（保留手动标记保护与 30 桶上限）、`grade-records.mjs`（保留 30 桶上限，含单条/批量/meta/删除）。不引入跨进程锁。
+- **存储组装与五个领域模块**：`store.mjs` 只做每实例唯一 `fileLocks` 锁表、共享 `readJson`/`writeJson`、5 域组装与旧具名导出兼容重导出；内部读改写只调 unlocked 私有闭包，避免锁内重入。底层在 `lib/store/json-file.mjs`（原子 `.tmp`+`fsync`+重试 `rename`+`.bak` 刷新/恢复、`fsOps`/`retryDelaysMs` 注入、`readJsonSafe`/`writeJsonAtomic`）与 `lib/store/normalize.mjs`（清洗与 `normalizeFolderKey`），五个领域模块为 `config.mjs`、`templates.mjs`、`history.mjs`（保留 500 条上限）、`scan-index.mjs`（保留手动标记保护与 30 桶上限）、`grade-records.mjs`（不限制目录数量，含单条/批量/meta/删除）。不引入跨进程锁。
 - **报表计算与编码**：`score-export.mjs` 仅做 5 个原具名导出重导出转发；`lib/export/report.mjs` 负责配对/列/行/班级统计纯计算，`lib/export/csv.mjs`（UTF-8 BOM、CRLF、引号转义）与 `lib/export/xlsx.mjs`（零依赖双工作表 OOXML）负责编码。`side-classifier.mjs` 未改，仍从 `score-export.mjs` 引用 `normalizePageSide`。
 - **其他服务模块**：`folder-service.mjs`（安全目录校验、自然/时间排序、防目录穿越读图、`pickFolderNative`）、`proxy-fetch.mjs`（零依赖 HTTP CONNECT + TLS 代理与代理解析降级）、`grading-service.mjs`/`layout-detector.mjs`/`rubric-generator.mjs`/`reference-files.mjs`/`daily-grade.mjs`/`task-factory.mjs`/`side-classifier.mjs` 评分及参考文件职责保持原样。纯元数据函数（`normalizePaperCode`、`clampCodeRegion`、`sanitizeLayoutFingerprint` 与指纹常量）在 `public/shared/paper-meta.js` 单一定义，后端从该纯模块导入而不再把像素算法模块拉入后端静态加载图；`paper-analyzer.js` 保留像素识别能力并从 `paper-meta` 重导出旧具名导出（见 D03）。
 
@@ -172,7 +172,12 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 见 2.2 节模块清单。核心不变量：人工分优先于模型分且 `0` 为有效分；重评前不提前 `DELETE` 服务端记录，失败只读恢复旧快照；导出/自动翻页前必须通过 `checkSavesBeforeAction` 排空保存队列并核对目录与页面令牌。
 
+整卷重评中如有主评、复核或终审请求失败，存储模块会在同一文件锁内拒绝覆盖原记录，返回流错误并恢复旧快照。首次批阅允许保留部分成功的结果，全部请求失败时不提交。正常的待核结果仍可保存。「复核详解」保留已有人工分，「恢复 AI 分」可显式撤销人工分。
+
 ### 4.5a 配对、面次与成绩汇总规则（明确替代旧“按识别码汇总”口径）
+
+- 新成绩的可选 `pairing` 字段保存面次、单面模式、配对文件名和修改时间。旧记录回退到 `pageSide`。汇总和导出发现冲突时返回 `409 PAIRING_CHANGED`，教师核对后以 `X-Confirm-Pairing` 携带本次目录、队列及冲突对应的签名重试。签名仅在本次对话框内复用，确认不改写成绩。尚缺另一面的末页允许后续补扫。
+- 班级均分、极值、平均得分率与单题均分只计算已完成卷。进度字段 `gradedPapers` 包含已开始评分的试卷，`fullGradedPapers`、`pendingPapers`、`partialPapers` 分别统计已完成、待核、部分已评。未完成卷可见已得分，全部待核的卷总分留空。同面重复题号优先按题目 ID 对齐，缺少匹配 ID 时按出现顺序独立分列。
 
 - **主配对只按扫描自然顺序与首面设置**：`public/scan-order.js` 将 `files` 按自然文件名（或文件列表顺序语义）排序，首面由 `scanner.firstSide`（`front`/`back`）决定，之后按 2 张一组配对为正+背（或首面/次面顺序），奇数末张保留为缺面单页。文件列表排序参数（`name-asc`/`name-desc`/`mtime-asc`/`mtime-desc`）与配对顺序语义分离；过滤与分组只改变展示，不改变配对与序号。
 - **旧识别码不参与配对和报表序号**：`scan-index.json` 与输入 `file.paperCode` 中的历史识别码（如 `046`）仅作记录/展示/兼容元数据保存与 `patchGradeRecordMeta` 同步，**绝不改变 `scan-order` 页序、绝不拉入已删除文件、绝不作为报表 `paperCode` 排序或分组依据**。报表 `paperCode` / `displayCode` 恒按配对后顺序从 `'001'` 递增生成。
@@ -213,7 +218,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 | 方法                  | 路径                                     | 用途                                | 关键请求 / 响应                                                                                                                                                                                                                                   |
 | --------------------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.2.0', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
+| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.2.1', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
 | `GET`                 | `/api/task-packs`                        | 内置专用规则包                      | `{ taskPacks: [...] }`（含 `chemistry-18-4`）                                                                                                                                                                                                     |
 | `GET`                 | `/api/samples` 与 `/api/samples/:id`     | 内置合成示例                        | 列表 3 个固定 ID；返回 `image/png` 二进制                                                                                                                                                                                                         |
 | `GET`                 | `/api/folder/files`                      | 列出扫描文件夹图片                  | `?path=&sort=` → `{ configured, missing, displayPath, folderName, totalCount, unsupportedCount, files[] }`；旧非 Windows 残留路径返回 `missing:true, legacyPathInvalid:true`                                                                      |
@@ -251,7 +256,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 - `templates.json`：试卷模板、题框与细则。
 - `history.json`：整卷完成汇总（**保留最多 500 条**上限与字段规则）。
 - `scan-index.json`：目录识别码/面次索引缓存（**保留最多 30 个桶**，超出按插入顺序淘汰最早桶）。
-- `grade-records.json`：按 `normalizeFolderKey(folderPath)` 分桶的逐页成绩与人工改分记录（**保留最多 30 个桶**上限）。
+- `grade-records.json`：按 `normalizeFolderKey(folderPath)` 分桶的逐页成绩与人工改分记录，不按目录数量淘汰。
 
 原子写入、锁与 `.bak` 语义未改：底层在 `lib/store/json-file.mjs`（唯一 `.tmp` 临时文件 + `fsync` + 同目录 `rename` 覆盖 + `.bak` 同步刷新；读遇 `ENOENT`/语法损坏尝试 `.bak` 恢复；持续锁抛 `503` 或损坏无备份抛 `500` 拒绝覆盖）；`store.mjs` 每实例只建一张按文件路径索引的 `fileLocks` 表供 5 个领域模块共用（单进程内互斥，不做跨进程文件锁）。测试全部使用临时 `dataDir`、合成数据与假 fetcher，严禁触碰 `desktop/data` 真实文件。
 
@@ -341,7 +346,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 
 ### 9.2 M11–M16 干净机验收参考清单（个人项目非发布硬门禁）
 
-本项目由个人独立维护，**2.2.0 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
+本项目由个人独立维护，**2.2.1 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
 
 | 编号 | 干净机验收重点                                                                                                                                                       | 当前状态                                                                                                                                      |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

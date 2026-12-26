@@ -14,6 +14,19 @@ export function scanSides(mode, scope = 'both') {
   return side ? [side] : ['front', 'back'];
 }
 
+// Capture the original physical relationship, independent of later renumbering.
+export function scanPairing(ordered, index) {
+  const page = ordered[index];
+  if (!page) return null;
+  const other = page.singleSided ? null : ordered[index ^ 1];
+  return {
+    side: page.side,
+    single: Boolean(page.singleSided),
+    partner: other?.name || '',
+    partnerMtimeMs: other?.mtimeMs || 0,
+  };
+}
+
 // Always pair the full duplex input first. A side-only run retains its source page
 // and student numbers and uses the same saved records as the full run.
 export function dailyScanPages(files, mode, scope) {

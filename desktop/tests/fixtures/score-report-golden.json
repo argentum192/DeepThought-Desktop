@@ -130,7 +130,9 @@
           "maxScore": 5,
           "count": 0
         }
-      }
+      },
+      "pendingPapers": 0,
+      "partialPapers": 0
     }
   },
   "onlyBack": {
@@ -185,7 +187,7 @@
         "backMax": 10,
         "totalScore": 8,
         "maxTotal": 10,
-        "scoreRate": 80,
+        "scoreRate": null,
         "unresolvedQuestions": [],
         "questionScores": {
           "back:1": {
@@ -252,10 +254,10 @@
       "fullGradedPapers": 0,
       "unrecognizedCount": 0,
       "needsReviewCodeCount": 0,
-      "avgTotal": 8,
-      "maxEarned": 8,
-      "minEarned": 8,
-      "avgRate": 80,
+      "avgTotal": null,
+      "maxEarned": null,
+      "minEarned": null,
+      "avgRate": null,
       "questionAverages": {
         "front:1": {
           "avg": null,
@@ -268,16 +270,18 @@
           "count": 0
         },
         "back:1": {
-          "avg": 3,
+          "avg": null,
           "maxScore": 5,
-          "count": 1
+          "count": 0
         },
         "back:3": {
-          "avg": 5,
+          "avg": null,
           "maxScore": 5,
-          "count": 1
+          "count": 0
         }
-      }
+      },
+      "pendingPapers": 0,
+      "partialPapers": 1
     }
   },
   "collisionAcrossSidesAndPendingAndManualZero": {
@@ -348,7 +352,7 @@
         "backMax": 7,
         "totalScore": 2.5,
         "maxTotal": 7,
-        "scoreRate": 35.7,
+        "scoreRate": null,
         "unresolvedQuestions": [],
         "questionScores": {
           "back:1": {
@@ -383,7 +387,7 @@
         "backMax": 4,
         "totalScore": 8.5,
         "maxTotal": 14,
-        "scoreRate": 60.7,
+        "scoreRate": null,
         "unresolvedQuestions": [
           "正-1"
         ],
@@ -576,10 +580,10 @@
       "fullGradedPapers": 0,
       "unrecognizedCount": 0,
       "needsReviewCodeCount": 0,
-      "avgTotal": 5.5,
-      "maxEarned": 8.5,
-      "minEarned": 2.5,
-      "avgRate": 48.2,
+      "avgTotal": null,
+      "maxEarned": null,
+      "minEarned": null,
+      "avgRate": null,
       "questionAverages": {
         "front:1": {
           "avg": null,
@@ -592,9 +596,9 @@
           "count": 0
         },
         "back:1": {
-          "avg": 2,
+          "avg": null,
           "maxScore": 5,
-          "count": 2
+          "count": 0
         },
         "back:3": {
           "avg": null,
@@ -602,16 +606,18 @@
           "count": 0
         },
         "front:3": {
-          "avg": 4.5,
+          "avg": null,
           "maxScore": 5,
-          "count": 1
+          "count": 0
         },
         "back:2": {
-          "avg": 2.5,
+          "avg": null,
           "maxScore": 3,
-          "count": 1
+          "count": 0
         }
-      }
+      },
+      "pendingPapers": 1,
+      "partialPapers": 1
     }
   },
   "missingTemplateAndLegacyCodeIgnored": {
@@ -642,7 +648,7 @@
         "backMax": 0,
         "totalScore": 1,
         "maxTotal": 2,
-        "scoreRate": 50,
+        "scoreRate": null,
         "unresolvedQuestions": [],
         "questionScores": {
           "front:9": {
@@ -751,17 +757,19 @@
       "fullGradedPapers": 0,
       "unrecognizedCount": 0,
       "needsReviewCodeCount": 0,
-      "avgTotal": 1,
-      "maxEarned": 1,
-      "minEarned": 1,
-      "avgRate": 50,
+      "avgTotal": null,
+      "maxEarned": null,
+      "minEarned": null,
+      "avgRate": null,
       "questionAverages": {
         "front:9": {
-          "avg": 1,
+          "avg": null,
           "maxScore": 2,
-          "count": 1
+          "count": 0
         }
-      }
+      },
+      "pendingPapers": 0,
+      "partialPapers": 1
     }
   },
   "legacyCodeFromScanIndexIgnored": {
@@ -895,7 +903,9 @@
           "maxScore": 5,
           "count": 0
         }
-      }
+      },
+      "pendingPapers": 0,
+      "partialPapers": 0
     }
   }
 }

@@ -28,6 +28,7 @@ export function createExportView({ getElement, doc = null } = {}) {
   }
 
   function renderError(message) {
+    statsEl()?.replaceChildren?.();
     const el = subEl();
     if (el) el.textContent = `汇总失败：${message}`;
     const wrap = wrapEl();
@@ -40,15 +41,16 @@ export function createExportView({ getElement, doc = null } = {}) {
     const wrap = wrapEl();
     if (!wrap || !report) return;
     const s = report.stats;
+    const completed = s.fullGradedPapers ?? s.gradedPapers;
 
     if (sub) {
-      sub.textContent = `${folderName || '当前目录'} · 共 ${s.totalFiles} 页扫描件 · 识别 ${s.totalPapers} 份试卷 · 已评 ${s.gradedPapers} 份`;
+      sub.textContent = `${folderName || '当前目录'} · 共 ${s.totalFiles} 页 · 已完成 ${completed} 份 · 待核 ${s.pendingPapers || 0} 份 · 部分已评 ${s.partialPapers || 0} 份 · 未评 ${s.totalPapers - s.gradedPapers} 份。班级统计仅计已完成试卷，其他行显示已得分。`;
     }
 
     const chips = [
       { label: '试卷份数', value: `${s.totalPapers} 份` },
       { label: report.isPairedMode === false ? '单面完整' : '正反齐全', value: `${s.completePapers} 份`, accent: s.completePapers > 0 },
-      { label: '已评份数', value: `${s.gradedPapers} 份`, accent: s.gradedPapers > 0 },
+      { label: '已完成', value: `${completed} 份`, accent: completed > 0 },
       { label: '平均总分', value: Number.isFinite(s.avgTotal) ? `${s.avgTotal} 分` : '—', accent: true },
       { label: '最高 / 最低', value: Number.isFinite(s.maxEarned) ? `${s.maxEarned} / ${s.minEarned}` : '—' },
     ];
@@ -105,7 +107,7 @@ export function createExportView({ getElement, doc = null } = {}) {
       return `<tr>${codeCell}<td class="${compCls}">${escapeHtml(p.completeness)}</td><td class="${statusCls}">${escapeHtml(p.gradingStatus)}</td><td class="col-total">${escapeHtml(totalTxt)}</td><td>${escapeHtml(rateTxt)}</td>${fbCells}${qCells}<td class="col-file" title="${escapeHtml(filesTxt)}">${escapeHtml(filesTxt)}</td></tr>`;
     });
 
-    if (s.gradedPapers > 0) {
+    if (completed > 0) {
       const fbEmpty = report.hasFrontBackSplit ? '<td>—</td><td>—</td>' : '';
       const qAvgCells = report.columns
         .map((c) => {
@@ -114,7 +116,7 @@ export function createExportView({ getElement, doc = null } = {}) {
         })
         .join('');
       bodyRows.push(
-        `<tr class="is-summary-row"><td>班级平均</td><td>已评 ${s.gradedPapers} 份</td><td>—</td><td>${Number.isFinite(s.avgTotal) ? s.avgTotal : '—'}</td><td>${Number.isFinite(s.avgRate) ? `${s.avgRate.toFixed(1)}%` : '—'}</td>${fbEmpty}${qAvgCells}<td></td></tr>`,
+        `<tr class="is-summary-row"><td>班级平均</td><td>已完成 ${completed} 份</td><td>—</td><td>${Number.isFinite(s.avgTotal) ? s.avgTotal : '—'}</td><td>${Number.isFinite(s.avgRate) ? `${s.avgRate.toFixed(1)}%` : '—'}</td>${fbEmpty}${qAvgCells}<td></td></tr>`,
       );
     }
 

@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createDesktopServer } from '../server.mjs';
+import { gradePaper } from '../lib/grade-paper.mjs';
+import { buildQueueFiles, sequenceMeta } from '../public/queue/selectors.js';
 import { apiJson, apiBlob } from '../public/shared/http.js';
 import { createExportController } from '../public/export/controller.js';
 import { createExportView } from '../public/export/view.js';
@@ -173,6 +175,92 @@ test('B05 real server report: manual 0 shown as 0, stale mtime excluded (blank s
     view.renderReport({ report: res.report, folderName: '当前目录', onJumpFile: () => {} });
     assert.ok(els.exportTableWrap.innerHTML.includes('>—<'), 'UI renders blank dash for non-finite stale score');
   }
+});
+
+test('已评双面卷删页后阻止错误合并，确认仅在当前队列有效，改分不改配对', async (t) => {
+  const { app, base } = await startServer(t);
+  const folderKey = '__local__';
+  const files = [1, 2, 3, 4].map(i => ({ name: i + '.jpg', mtimeMs: i }));
+  const queue = buildQueueFiles({ localQueue: files });
+  for (const page of queue) {
+    const meta = sequenceMeta(page);
+    const result = await gradePaper({
+      items: [{ questionDef: { id: 'a' } }],
+      meta: {
+        folderKey, sourceFile: page.name, sourceMtimeMs: page.mtimeMs,
+        pageSide: meta.matchedSide, pairing: meta.pairing,
+      },
+      store: app.store,
+      runQuestions: async () => [{ id: 'a', question: '1', maxScore: 4, score: page.mtimeMs }],
+    });
+    assert.equal(result.persisted, true);
+  }
+  const old = (await app.store.loadGradeRecords(folderKey))['1.jpg'];
+  assert.equal(old.pairing.partner, '2.jpg');
+  const { pairing, ...edited } = old;
+  edited.questions[0].manualScore = 0;
+  await app.store.upsertGradeRecordsBatch(folderKey, [edited]);
+  assert.deepEqual((await app.store.loadGradeRecords(folderKey))['1.jpg'].pairing, pairing);
+  const summary = base + '/api/export/summary?folderKey=__local__';
+  const post = files => ({ method: 'POST', body: { files } });
+  const initial = await apiJson(summary, post(files));
+  assert.deepEqual(initial.report.papers.map(p => p.totalScore), [2, 7]);
+  // Removing the two middle pages leaves both sides unchanged but mixes students.
+  await assert.rejects(apiJson(summary, post([files[0], files[3]])), { status: 409 });
+  let visible = files.slice(1);
+  for (const format of ['csv', 'xlsx']) {
+    await assert.rejects(apiBlob(base + '/api/export/scores?folderKey=__local__&format=' + format, post(visible)),
+      err => err.status === 409 && err.data.code === 'PAIRING_CHANGED');
+  }
+  const { els, getElement } = makeDom();
+  const prompts = [];
+  let allow = false;
+  let downloads = 0;
+  const controller = createExportController({
+    writer: makeWriter(), baseUrl: base, getContext: () => ({ folderKey }),
+    getFolderKey: () => folderKey, getLocalFiles: () => visible,
+    view: createExportView({ getElement, doc: { createElement: makeEl } }),
+    confirmPairing: message => { prompts.push(message); return allow; },
+    anchorDownload: () => downloads++,
+    urlApi: { createObjectURL: () => 'blob:test', revokeObjectURL() {} },
+    setTimer: fn => fn(),
+  });
+  assert.equal(await controller.open(), false);
+  assert.match(prompts[0], /2\.jpg.*背面变为正面/);
+  assert.match(els.exportTableWrap.innerHTML, /配对已变化/);
+  allow = true;
+  assert.equal(await controller.refreshSummary(), true);
+  assert.equal(await controller.download('xlsx'), true);
+  assert.equal(prompts.length, 2);
+  visible = visible.concat({ name: '5.jpg', mtimeMs: 5 });
+  allow = false;
+  assert.equal(await controller.download('csv'), false);
+  assert.equal(prompts.length, 3);
+  assert.equal(downloads, 1);
+  visible = files;
+  assert.equal(await controller.refreshSummary(), true);
+  assert.equal(prompts.length, 3);
+});
+
+test('旧记录与首面设置冲突时需要确认，确认后仍保留人工零分', async (t) => {
+  const { app, base } = await startServer(t);
+  await app.store.saveConfig({ scanner: { firstSide: 'back' } });
+  const original = await app.store.upsertGradeRecord('__local__', {
+    fileName: '1.png', pageSide: 'front', mtimeMs: 1,
+    questions: [{ id: 'a', question: '1', maxScore: 3, score: 3, manualScore: 0 }],
+  });
+  const url = base + '/api/export/summary?folderKey=__local__';
+  const request = { method: 'POST', body: { files: [{ name: '1.png', mtimeMs: 1 }, { name: '2.png', mtimeMs: 2 }] } };
+  const conflict = await apiJson(url, request).catch(err => err);
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.data.code, 'PAIRING_CHANGED');
+  assert.match(conflict.data.changes[0].reason, /正面变为背面/);
+  const confirmed = await apiJson(url, {
+    ...request, headers: { 'X-Confirm-Pairing': conflict.data.signature },
+  });
+  assert.equal(confirmed.report.papers[0].backScore, 0);
+  assert.equal(confirmed.report.papers[0].questionScores['back:1'].manual, true);
+  assert.deepEqual((await app.store.loadGradeRecords('__local__'))['1.png'], original);
 });
 
 test('B05 view displays server report pairing and class average verbatim without deriving its own', () => {

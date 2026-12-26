@@ -160,7 +160,7 @@ export function createQueueSession({
     }
   }
 
-  function checkActiveSourceShiftOnRefresh() {
+  function checkActiveSourceShiftOnRefresh(previousMeta) {
     if (state.pageNeedsRecheck) return;
     if (state.activeSourceKind !== 'folder' || !state.activeFileName) return;
     const queue = hooks.getActiveQueueFiles();
@@ -170,14 +170,17 @@ export function createQueueSession({
       reason = `当前文件“${state.activeFileName}”已不在扫描列表中，请重新选择页面并核对。`;
     } else if (Number(freshItem.mtimeMs || 0) !== Number(state.activeFileMtime || 0)) {
       reason = `当前页源图已在磁盘更新（${state.activeFileName}），已停止旧图在评任务；请重新点击该页载入并核对后再评分。`;
-    } else if (state.activeScanMeta && hooks.getScanMetaForItem) {
+    } else if (previousMeta && hooks.getScanMetaForItem) {
       const meta = hooks.getScanMetaForItem(freshItem);
+      const oldPair = previousMeta.pairing;
       if (
         meta &&
-        (meta.matchedSide !== state.activeScanMeta.matchedSide ||
-          meta.paperNumber !== state.activeScanMeta.paperNumber)
+        (meta.matchedSide !== previousMeta.matchedSide ||
+          meta.paperNumber !== previousMeta.paperNumber ||
+          (oldPair?.partner && (oldPair.partner !== meta.pairing?.partner ||
+            oldPair.partnerMtimeMs !== meta.pairing?.partnerMtimeMs)))
       ) {
-        reason = `扫描队列插入或顺序变化使“${state.activeFileName}”的面次/序号改变，已停止在评任务；请重新点击该页载入并核对。`;
+        reason = `“${state.activeFileName}”的面次、序号或配对页已变化，已停止在评任务。请重新点击该页载入并核对。`;
       }
     }
     if (reason) {
@@ -199,6 +202,7 @@ export function createQueueSession({
     const prevNames = new Set(state.folder.files.map((f) => f.name));
     const prevConfigured = state.folder.configured;
     const prevPath = state.folder.folderPath;
+    const previousMeta = state.activeScanMeta;
     const nextPath = listing.folderPath || '';
 
     const folderChanged = !prevConfigured || prevPath !== nextPath;
@@ -240,7 +244,7 @@ export function createQueueSession({
     }
 
     if (!folderChanged) {
-      checkActiveSourceShiftOnRefresh();
+      checkActiveSourceShiftOnRefresh(previousMeta);
     }
 
     const addedFiles =
