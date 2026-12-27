@@ -555,6 +555,18 @@ async function runD02BrowserChecks({
   );
   await sleep(150);
 
+  await ev("document.getElementById('dailyBudgetOpen').click()");
+  await waitInPage("document.getElementById('dailyBudgetDialog').open", "daily budget opens");
+  assert.match(await ev("document.getElementById('dailyBudgetEstimate').textContent"), /3 页.*3 次/);
+  await ev(`(() => {
+    document.getElementById('dailyBudgetFields').open = true;
+    const cap = document.getElementById('dailyBudgetCalls');
+    cap.value = '1';
+    cap.dispatchEvent(new Event('input'));
+    document.getElementById('dailyBudgetDone').click();
+  })()`);
+  await waitInPage("!document.getElementById('dailyBudgetDialog').open", "daily budget saved");
+
   // 1) Set serial mode, pause with one page in flight and check persistence.
   assert.equal(await ev("document.getElementById('batchConcurrency').value"), "3");
   await ev(`(() => {
@@ -590,6 +602,12 @@ async function runD02BrowserChecks({
   checks.push(
     "batch 3 pages stopped mid-page-1 -> only page 1 model request & 1 page persisted",
   );
+
+  await ev("document.getElementById('batch').click()");
+  await waitInPage("document.getElementById('notice').textContent.includes('预算不足') && !document.getElementById('batch').disabled",
+    "a second batch in this session respects the earlier reservation");
+  assert.equal(modelState.gradeCalls - modelState.callOffset, 1, "daily budget blocks before dispatch");
+  checks.push("daily budget estimated 3, reserved 1, prevented a second dispatch");
 
   // 2) REAL browser reload on same origin/profile then batch resume: only remaining 2 pages requested.
   await browser.reload();
@@ -656,6 +674,53 @@ async function runD02BrowserChecks({
   checks.push(
     "manual score 0 via UI persisted without model call and print remains enabled",
   );
+
+  // The page-only transform is a preview until saved. A reset restores
+  // the original marks without undoing manual scores or touching another page.
+  const readRegistration = () => ev(`(() => {
+    const get = id => document.getElementById(id);
+    const mark = document.querySelector('#markers .print-mark');
+    return {
+      x: mark.style.left, y: mark.style.top,
+      score: document.querySelector('#results input[type=number]').value,
+      dx: get('registrationX').valueAsNumber,
+      angle: get('registrationAngle').valueAsNumber,
+      batchBlocked: get('download').disabled,
+      proofBlocked: get('registrationProof').disabled,
+    };
+  })()`);
+  await ev("document.getElementById('markMode').click()");
+  await waitInPage("!document.getElementById('positionTools').hidden", "manual positioning enabled");
+  const beforeFit = await readRegistration();
+  await ev(`(() => {
+    const get = id => document.getElementById(id);
+    get('pageRegistration').open = true;
+    get('registrationX').value = '2';
+    get('registrationY').value = '-1';
+    get('registrationAngle').value = '0.6';
+    get('previewRegistration').click();
+  })()`);
+  await waitInPage("document.getElementById('registrationStatus').textContent.includes('预览未保存')",
+    "page registration preview ready");
+  const previewFit = await readRegistration();
+  assert.notEqual(previewFit.x, beforeFit.x);
+  assert.equal(previewFit.batchBlocked, true);
+  assert.equal(previewFit.proofBlocked, false);
+  await ev("document.getElementById('saveRegistration').click()");
+  await waitInPage("!document.getElementById('resetRegistration').disabled", "page registration saved");
+  await ev("document.getElementById('next').click()");
+  await waitInPage("document.getElementById('pages').value === '1'", "next page is independent");
+  assert.equal((await readRegistration()).dx, 0);
+  await ev("document.getElementById('prev').click()");
+  await waitInPage("document.getElementById('pages').value === '0'", "return to saved registration");
+  assert.deepEqual(await readRegistration(), { ...previewFit, batchBlocked: false });
+  await ev("document.getElementById('resetRegistration').click()");
+  await waitInPage("document.getElementById('notice').textContent === '本页校准已重置。'",
+    "confirmed page registration reset");
+  assert.deepEqual(await readRegistration(), beforeFit);
+  assert.equal(modelState.gradeCalls, beforeManual0);
+  await ev("document.getElementById('pageRegistration').open = false");
+  checks.push("D02 page offset and rotation preview, proof gate, save, page isolation, reset and manual zero preserved");
 
   // 4) Place mark via UI position mode + click on sheet (manual move flag set).
   const placed = await ev(`(async () => {
@@ -1032,7 +1097,15 @@ async function runDecisionsBrowserChecks({
   );
   await sleep(160);
 
+  await ev(`(() => {
+    const preset = document.getElementById('dailyPreset');
+    preset.value = 'strict';
+    preset.dispatchEvent(new Event('change'));
+  })()`);
+  await waitInPage("document.getElementById('decisionMode').value === 'smart' && document.getElementById('decisionThreshold').value === '0.99' && document.getElementById('conflictPolicy').value === 'human'",
+    "strict uses smart review and a teacher decision");
   await setMode("smart", 0.98);
+  assert.equal(await ev("document.getElementById('dailyPreset').value"), "", "manual change shows custom mode");
   assert.equal(await ev("document.getElementById('conflictPolicy').value"), "human",
     "a new folder leaves conflicting scores to the teacher");
   const modeUi = await ev(`(() => {
@@ -1101,6 +1174,19 @@ async function runDecisionsBrowserChecks({
   await waitInPage("document.getElementById('usageHeadline').textContent.includes('160 Token')", "usage dialog shows both calls");
   assert.equal(await ev("document.getElementById('usageRange').options.length"), 2);
   await ev("document.getElementById('usageDialog').close()");
+  await ev("document.getElementById('dailyReviewDesk').click()");
+  await waitInPage("document.getElementById('reviewDeskDialog').open", "daily review desk opens");
+  await ev(`(() => {
+    const select = document.getElementById('reviewDeskReason');
+    select.value = 'score';
+    select.dispatchEvent(new Event('change'));
+  })()`);
+  await waitInPage("document.querySelectorAll('#reviewDeskList [data-review-index]').length === 2",
+    "review desk excludes position-only items from pending scores");
+  await ev("document.querySelectorAll('#reviewDeskList [data-review-index]')[1].click()");
+  await waitInPage("!document.getElementById('reviewDeskDialog').open && document.activeElement.matches('#results .blank[data-id=\"5\"] input')",
+    "review desk jumps to the second pending blank");
+  pushCheck("strict preset, custom settings and review desk score filter and navigation");
   // 3) Manual score 0 on blank 4 + manual position move on blank 1(1): flags and audit independent.
   await ev("document.getElementById('scoreReview').click()");
   await waitInPage("document.activeElement.matches('#results .blank[data-id=\"4\"] input')",

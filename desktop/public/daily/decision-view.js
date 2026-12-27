@@ -60,23 +60,23 @@ export function decisionAvailability(provider, mode) {
   });
   if (p.active !== 'google') {
     return unavailable(
-      '当前供应商不是 Google，极速/智能仅支持原生 Gemini Decisions；请在设置中切换至 Google 或改用精细模式。',
+      '「极速」和「智能」需要 Google 快判模型。可在「模型连接」里设置，或改用「精细」。',
     );
   }
   if (!p.hasGoogleApiKey) {
     return unavailable(
-      '尚未配置 Google API Key，请先在设置中填写后再使用极速/智能批阅。',
+      '要用「极速」或「智能」，请先在「模型连接」里填写 Google 密钥。',
     );
   }
   const gm = p.googleModels || {};
   if (!isLocalDecisionModelId(gm.decision)) {
     return unavailable(
-      '决策模型槽须配置原生 Decisions 模型（gemini-decision-1 或 gemini-decision-2），请在设置中调整。',
+      '请在「模型连接」的快判模型栏填写 Google 的 Gemini Decisions 模型。',
     );
   }
   if (mode === 'smart' && (!gm.review || isLocalDecisionModelId(gm.review))) {
     return unavailable(
-      '智能模式的复核模型槽须为生成式视觉模型（不能填入 Decisions），请在设置中调整。',
+      '「智能」需要另一个能看图的复核模型。请在「模型连接」里填写。',
     );
   }
   return { available: true, reason: '', settingsHref: 'index.html#settings' };
@@ -140,23 +140,23 @@ export function blankAuditText(blank) {
     case 'manual':
       return '已移出复核队列';
     case 'review_override':
-      return `快判候选 ${a.candidateScore} 分 · ${pct}　冲突时采用复核 ${a.reviewScore} 分`;
+      return `快判建议给 ${a.candidateScore} 分（把握 ${pct}），已按设置采用复核分 ${a.reviewScore} 分`;
     case 'conflict':
-      return `快判候选 ${a.candidateScore} 分 · ${pct}\u3000复核 ${a.reviewScore} 分\u3000请确认`;
+      return `快判建议给 ${a.candidateScore} 分（把握 ${pct}），复核给 ${a.reviewScore} 分，请确认`;
     case 'accepted':
-      return `快判 ${b.score} 分 · 置信度 ${pct}`;
+      return `快判给出 ${b.score} 分（把握 ${pct}）`;
     case 'partial':
-      return `快判判断部分得分（置信度 ${pct}），待核`;
+      return `这空可能有部分得分（快判把握 ${pct}），请确认分数`;
     case 'unknown':
-      return `快判无法确定（置信度 ${pct}），待核`;
+      return `快判拿不准（把握 ${pct}），请对照原卷定分`;
     case 'low_confidence':
-      return `快判候选 ${a.candidateScore} 分 · ${pct}（低于阈值 ${a.threshold}），待核`;
+      return `快判建议给 ${a.candidateScore} 分，把握 ${pct}，未达到 ${formatConfidencePercent(a.threshold)} 的门槛，请确认`;
     case 'reviewed':
-      return `复核采用 ${a.reviewScore} 分（快判置信度 ${pct}）`;
+      return `复核后给 ${a.reviewScore} 分（快判把握 ${pct}）`;
     case 'review_unknown':
-      return `复核后仍无法辨认（快判置信度 ${pct}）`;
+      return `复核后仍看不清，请对照原卷定分（快判把握 ${pct}）`;
     case 'off_grid':
-      return `复核给出 ${a.reviewScore} 分，不在允许分档内，请确认`;
+      return `复核给出 ${a.reviewScore} 分，评分表中没有这个分数，请确认`;
     default:
       return '需教师确认';
   }

@@ -86,6 +86,12 @@ export async function loadScan(page, folderKey, rotation, { signal, maxSide = 0 
   }
 }
 
+function isRateLimit(error) {
+  return Number(error?.status || error?.statusCode) === 429 ||
+    /(?:\b429\b|rate[ _-]?limit|too many requests|resource_exhausted|限流|请求过于频繁)/i.test(
+      [error?.code, error?.message, error?.fullReason, error?.resolution].join(' '));
+}
+
 // Each page owns its canvas and stream. Only the service commits its result.
 // Never route batch events through the interactive page's overlay or writer.
 export async function runPaperBatch(
@@ -97,6 +103,10 @@ export async function runPaperBatch(
     crop = cropQuestionPng,
     isGraded = () => false,
     shouldStop = () => false,
+    checkSource,
+    beforePage,
+    beforeDetectedPage,
+    onPage = () => {},
     onProgress = () => {},
   },
 ) {
@@ -108,25 +118,52 @@ export async function runPaperBatch(
     active: 0,
     pending: 0,
   };
-  let failure;
+  const failures = [];
+  let failure, blocked;
   let pauseForReview = false;
-  const stopped = () => Boolean(failure) || pauseForReview || shouldStop();
-  const update = () => onProgress({ ...progress, failure, pauseForReview });
+  const stopped = () => Boolean(failure || blocked) || pauseForReview || shouldStop();
+  const update = () => onProgress({ ...progress, failure, blocked, pauseForReview });
+  async function verify() {
+    try {
+      await checkSource();
+    } catch (error) {
+      blocked ||= error.message || '无法核对扫描目录，已暂停。';
+    }
+  }
+  // Reserve synchronously. A second worker hitting the limit must not cancel
+  // the request the previous worker has already paid for.
+  function reserve(check, ...args) {
+    try {
+      if (check(...args) === false) blocked ||= '预算不足，已暂停派发。';
+    } catch (err) {
+      blocked ||= err.message || '已暂停派发，请检查本批预算。';
+    }
+  }
   await runConcurrent(
     jobs,
     concurrency,
-    async ({ page, template, rotation }) => {
-      if (isGraded(page)) {
+    async (job) => {
+      const { page, template, rotation } = job;
+      const skip = () => {
         progress.skipped++;
+        onPage({ page, status: 'skipped' });
+      };
+      if (isGraded(page)) {
+        skip();
         update();
         return;
       }
       progress.active++;
       update();
+      let rateLimited = false;
       try {
         const canvas = await load(page, folderKey, rotation);
         let items;
         try {
+          if (stopped()) return;
+          if (checkSource) await verify();
+          if (stopped()) return;
+          if (beforePage) reserve(beforePage, job, plan);
           if (stopped()) return;
           const questions =
             template?.questions ??
@@ -140,9 +177,18 @@ export async function runPaperBatch(
                 onlyUngraded: true,
               })
             ).questions;
-          if (stopped()) return;
           if (!questions?.length)
             throw new Error('未识别到题框，请检查模板或原图。');
+          // Keep paid layout results across a manual/budget pause or a retry.
+          // A resumed job is still bound to the original source and policy.
+          if (!template?.questions) job.template = { questions };
+          if (stopped()) return;
+          if (!template?.questions && checkSource) await verify();
+          if (stopped()) return;
+          if (!template?.questions && beforeDetectedPage) {
+            reserve(beforeDetectedPage, questions);
+            if (stopped()) return;
+          }
           items = questions.map((questionDef) => ({
             questionDef,
             image: crop(canvas, questionDef.box, {
@@ -155,6 +201,11 @@ export async function runPaperBatch(
           canvas.width = canvas.height = 0;
         }
         const result = await postPaper({
+          onEvent: (event) => {
+            if (event.type === 'question_done' && event.result?.status === 'error') {
+              rateLimited ||= isRateLimit(event.result);
+            }
+          },
           body: {
             folderKey,
             sourceFile: page.name,
@@ -164,29 +215,41 @@ export async function runPaperBatch(
             templateId: template?.id || '',
             templateName: template?.name || 'AI 自动切分试卷',
             onlyUngraded: true,
+            pageConcurrency: plan.pageConcurrency ?? normalizeConcurrency(concurrency),
             expectedConfigVersion,
             expectedGradingPolicy,
             items,
           },
         });
         if (result.errorCode === 'ALREADY_GRADED') {
-          progress.skipped++;
+          skip();
           return;
         }
         const event = result.completeEvent;
         if (result.streamError || !event?.persisted) {
+          rateLimited ||= isRateLimit({ status: result.status, code: result.errorCode });
           throw new Error(
             result.errorMessage || event?.persistError || '未确认成绩已保存。',
           );
         }
         progress.saved++;
+        onPage({ page, status: 'saved', pending: event.summary?.unresolvedCount > 0 });
         if (event.summary?.unresolvedCount > 0) {
           progress.pending++;
           if (plan.pauseOnUnresolved) pauseForReview = true;
         }
       } catch (err) {
-        if (err?.data?.code === 'ALREADY_GRADED') progress.skipped++;
-        else failure ||= page.name + ' · ' + err.message;
+        if (err?.data?.code === 'ALREADY_GRADED') skip();
+        else if (err?.code === 'BUDGET_LIMIT') blocked ||= err.message;
+        else {
+          const issue = {
+            key: page.key, name: page.name, message: err.message || '批阅失败',
+            rateLimited: rateLimited || isRateLimit(err),
+          };
+          failures.push(issue);
+          failure ||= page.name + ' · ' + issue.message;
+          onPage({ page, status: 'failed', issue });
+        }
       } finally {
         progress.active--;
         update();
@@ -194,5 +257,5 @@ export async function runPaperBatch(
     },
     { shouldStop: stopped },
   );
-  return { ...progress, failure, pauseForReview, paused: stopped() };
+  return { ...progress, failure, failures, blocked, pauseForReview, paused: stopped() };
 }

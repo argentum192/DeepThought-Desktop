@@ -10,10 +10,10 @@ export function normalizeVisionStrategy(value) {
 
 export function visionStrategyLabel(value) {
   return value === TRANSCRIBE_FIRST
-    ? 'D+ 精简 · 先转录再判分'
-    : 'D · 自适应分区';
+    ? 'D+ 精简 · 先读出答案再给分'
+    : 'D · 分区直接批阅';
 }
 
 export function shortStrategyLabel(value) {
-  return value === TRANSCRIBE_FIRST ? 'D+ 精简' : 'D 自适应';
+  return value === TRANSCRIBE_FIRST ? 'D+ 精简' : 'D 分区批阅';
 }

@@ -79,6 +79,7 @@ export async function mountDaily(
   const unbind = nav.bind(win, { querySelectorAll: () => categories });
   nav.start();
   return {
+    daily,
     state,
     win,
     nav,

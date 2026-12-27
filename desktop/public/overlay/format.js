@@ -1,4 +1,5 @@
 // Pure formatting, probability, point-breakdown and detail-filter helpers (no DOM).
+import { isSingleModelResult } from '../grading/trial-record.js';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -43,10 +44,7 @@ export function buildScoreOptions(maxScore, step = 1) {
 export function describeRoute(result, isManual = false) {
   if (isManual)
     return { label: '教师已改分', shortLabel: '已改分', tone: 'manual' };
-  if (
-    result?.executionStrategy === 'single-model' ||
-    result?.route === 'single_model'
-  ) {
+  if (isSingleModelResult(result)) {
     return Number.isFinite(result?.score)
       ? { label: '单模型判分', shortLabel: '单模型判分', tone: 'decision' }
       : { label: '待教师确认', shortLabel: '待确认', tone: 'warn' };
@@ -57,15 +55,15 @@ export function describeRoute(result, isManual = false) {
       ? ` ${formatPercent(result.decision.confidence, 0)}`
       : '';
     return {
-      label: `快判直通${conf}`,
+      label: `快判通过${conf}`,
       shortLabel: `快判${conf}`,
       tone: 'decision',
     };
   }
   if (route === 'agreement')
-    return { label: '双模复核一致', shortLabel: '复核一致', tone: 'agreement' };
+    return { label: '两次评分一致', shortLabel: '复核一致', tone: 'agreement' };
   if (route === 'carbon')
-    return { label: '终审裁决', shortLabel: '终审', tone: 'carbon' };
+    return { label: '终审定分', shortLabel: '终审', tone: 'carbon' };
   if (route === 'review_zero')
     return { label: '复核确认白卷', shortLabel: '白卷', tone: 'zero' };
   if (route === 'human')
@@ -196,13 +194,13 @@ export function collectQualityFlags(result) {
   if (result.reviewError) {
     flags.push({
       tone: 'danger',
-      text: `二轮复核调用失败：${result.reviewError}`,
+      text: `复核未完成：${result.reviewError}`,
     });
   }
   if (result.carbonError) {
     flags.push({
       tone: 'danger',
-      text: `三轮终审调用失败：${result.carbonError}`,
+      text: `终审未完成：${result.carbonError}`,
     });
   }
   return flags;
@@ -211,17 +209,20 @@ export function collectQualityFlags(result) {
 export function buildFastPassSummary(item, breakdown = []) {
   const r = item?.result;
   if (!r) return '';
-  if (r.executionStrategy === 'single-model') {
-    const cand = Number.isFinite(r.candidateScore)
-      ? `${formatScore(r.candidateScore)} 分`
-      : '未定分';
-    return Number.isFinite(r.score)
-      ? `单模型主评（模型自评 ${formatPercent(r.decision?.confidence, 0)}）判为 ${formatScore(r.score)} 分。`
-      : `待教师确认：模型候选分 ${cand}（未采纳），原因见下方判分依据。`;
+  // Saved grades retain the route and written explanation but may omit stage data.
+  if (isSingleModelResult(r)) {
+    if (!Number.isFinite(r.score)) {
+      return Number.isFinite(r.candidateScore)
+        ? `模型建议给 ${formatScore(r.candidateScore)} 分，尚未计入成绩。请对照原卷定分。`
+        : '请对照原卷和评分细则，确认这道题的分数。';
+    }
+    const confidence = Number.isFinite(r.decision?.confidence)
+      ? `，模型自评把握为 ${formatPercent(r.decision.confidence, 0)}` : '';
+    return `主评给出 ${formatScore(r.score)} 分${confidence}。`;
   }
-  const confText = Number.isFinite(r.decision?.confidence)
-    ? formatPercent(r.decision.confidence, 1)
-    : '较高';
+  const source = r.route === 'decision' ? '快判' : '批阅';
+  const confidence = Number.isFinite(r.decision?.confidence) && r.route === 'decision'
+    ? `（把握 ${formatPercent(r.decision.confidence, 1)}）` : '';
   const max = Number(item.questionDef?.maxScore);
   const score = r.score;
 
@@ -240,16 +241,16 @@ export function buildFastPassSummary(item, breakdown = []) {
     if (missed.length) parts.push(`未得分点「${missed.join('、')}」`);
     if (unknown.length) parts.push(`待核对点「${unknown.join('、')}」`);
     if (parts.length) {
-      return `快判模型以 ${confText} 置信度直接通过：${parts.join('；')}。`;
+      return `${source}结果${confidence}。${parts.join('，')}。`;
     }
   }
   if (Number.isFinite(score) && Number.isFinite(max) && score >= max) {
-    return `快判模型以 ${confText} 置信度判为满分 ${formatScore(score)}/${formatScore(max)} 分。`;
+    return `${source}给出满分 ${formatScore(score)} 分${confidence}。`;
   }
   if (Number.isFinite(score)) {
-    return `快判模型以 ${confText} 置信度判为 ${formatScore(score)}/${formatScore(max)} 分。`;
+    return `${source}给出 ${formatScore(score)} 分${confidence}。`;
   }
-  return r.resolution || '快判完成。';
+  return r.resolution || '请对照原卷确认分数。';
 }
 
 export function pointStatusMeta(status) {
@@ -268,7 +269,7 @@ export function markMiniText(mark) {
 
 export function hasDetailedTextReason(r) {
   if (!r) return false;
-  if (r.route === 'error' && r.fullReason) return true;
+  if (r.fullReason && (r.route === 'error' || (!r.decision && !r.review && !r.carbon))) return true;
   if (r.carbon?.reason || r.review?.reason) return true;
   if (r.decision?.confidenceKind === 'self' && r.decision?.reason) return true;
   return false;

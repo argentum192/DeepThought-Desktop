@@ -1,0 +1,219 @@
+.strategy-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  padding: 12px 14px;
+  margin: 12px 0 16px;
+  background: #f1f6fc;
+  border: 1px solid #dbe6f3;
+  border-radius: 10px;
+}
+.card .strategy-choice label, .strategy-choice label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.strategy-choice .hint {
+  flex: 1 1 220px;
+  font-size: 13px;
+  line-height: 1.6;
+  margin: 0;
+  color: #42566f;
+}
+.batch-budget {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #dbe6f3;
+  background: #f6f9fd;
+  color: #38516c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+#paperBatchDialog .batch-budget p,
+#dailyBudgetDialog .batch-budget p {
+  margin: 6px 0;
+  font-size: 12px;
+  color: #526478;
+}
+.batch-budget summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 3px 0;
+}
+.budget-estimate {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.budget-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+  margin: 5px 0;
+}
+.budget-grid label {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.batch-budget .budget-grid input {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 7px;
+  font-size: 13px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+.budget-alert {
+  color: #9a460b;
+}
+#dailyBudgetDialog {
+  width: min(500px, 94vw);
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  padding: 18px 22px;
+}
+#dailyBudgetDialog::backdrop {
+  background: rgb(15 23 42 / 36%);
+}
+#dailyBudgetDialog .row {
+  justify-content: space-between;
+}
+#dailyBudgetOpen {
+  color: var(--accent);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+#paperBatchDialog {
+  max-height: 93vh;
+  overflow-y: auto;
+}
+
+/* Keep the next step beside its control. Longer examples stay collapsed. */
+.strategy-copy {
+  flex: 1 1 275px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.strategy-choice .strategy-reason {
+  color: #365678;
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+.strategy-choice :is(select, label), #modePanel .decision-controls > label {
+  max-width: 100%;
+  min-width: 0;
+}
+#modePanel .decision-controls {
+  align-items: flex-start;
+  gap: 12px 20px;
+}
+#modePanel .decision-controls > label:not([hidden]) {
+  display: grid;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+#modePanel .decision-controls :is(input, select) {
+  margin: 0;
+  max-width: 100%;
+  min-width: 0;
+  font-weight: 400;
+}
+#modePanel .mode-option-reason,
+#modePanel :is(#visionStrategyHint, #modeSwitchNote, #conflictPolicyReason) {
+  color: #526478;
+  font-size: 12px;
+  line-height: 1.65;
+  margin: 6px 0 0;
+}
+#modePanel #modeSwitchNote { margin-top: 14px; }
+.mode-model {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+#modePanel .conflict-settings { margin-top: 12px; }
+.mode-model a, .help-fold summary {
+  color: var(--accent);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+.help-fold {
+  margin: 10px 0;
+  line-height: 1.65;
+  font-size: 13px;
+  color: #445972;
+  overflow-wrap: anywhere;
+}
+.help-fold summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 3px 0;
+}
+.help-fold summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.help-fold summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.help-fold[open] > :not(summary) {
+  padding-left: 12px;
+  border-left: 2px solid #d5e1f0;
+  margin: 7px 0;
+  color: #465971;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.help-fold code { white-space: normal; font-size: inherit; }
+.settings-grid .help-next, #inkSettings .help-next {
+  font-size: 13px;
+  margin: 6px 0;
+  line-height: 1.65;
+  color: #85501a;
+}
+#settings-policy .hint, #settings-scanner .hint, #settings-provider .hint {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+#paperBatchDialog .batch-scan-options { gap: 8px 16px; }
+#paperBatchDialog #paperBatchPlan { overflow-wrap: anywhere; }
+#paperBatchDialog .batch-choice { display: grid; gap: 8px; }
+#paperBatchDialog .batch-choice .hint { margin: -4px 0 2px 22px; line-height: 1.6; }
+#paperBatchDialog .batch-choice .inline-check { margin: 0; }
+#paperBatchDialog .batch-scan-options label { font-size: 13px; }
+#paperBatchDialog .batch-steps { display: inline-flex; align-items: center; gap: 6px; }
+#paperBatchDialog .paper-batch-actions { gap: 8px; }
+#modePanel #inkSettings p { line-height: 1.65; }
+#inkSettings .help-fold { margin: 6px 0 10px; }
+#inkSettings #inkTitle { font-size: 14px; }
+#inkSettings .row { gap: 7px 10px; }
+#inkSettings #inkLayoutCount { overflow-wrap: anywhere; }
+#inkSettings #inkStatus { color: #3e566d; }
+#paperInkOptions .hint { font-size: 12px; margin: 6px 0; line-height: 1.6; }
+.queue-head .queue-help { margin: 0; font-size: 12px; }
+.queue-head .queue-help summary { padding: 0; }
+.queue-head .queue-help[open] > p { margin: 5px 0; padding-left: 7px; font-size: 12px; }
+@media (max-width: 600px) {
+  .strategy-choice > label, .strategy-copy, #modePanel .decision-controls > label {
+    flex-basis: 100%;
+  }
+  #modePanel .decision-controls select, .strategy-choice select { width: 100%; }
+  #modePanel #inkSettings { padding: 12px; }
+  #batchSettings .config-body { padding: 16px; }
+  #modePanel .conflict-settings label { min-width: 0; }
+  #modePanel .conflict-settings select { max-width: 100%; }
+}

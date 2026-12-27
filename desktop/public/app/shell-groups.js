@@ -2,6 +2,7 @@ import { createBindingCollector, handleShellKeydown } from "../shell.js";
 import { normalizeAutoNextDelaySec } from "../auto-switch.js";
 import { bindPaperBatch } from "./paper-batch-panel.js";
 import { bindWorkbenchControls } from "./workbench-controls.js";
+import { bindReviewDesk } from "./review-desk.js";
 
 export function createShellGroups(deps) {
   const {
@@ -53,6 +54,14 @@ export function createShellGroups(deps) {
       {
         name: "workbench-controls",
         bind: ({ win }) => bindWorkbenchControls(deps, win),
+      },
+      {
+        name: "review-desk",
+        bind: ({ win }) => bindReviewDesk(deps, win),
+      },
+      {
+        name: "paper-ink",
+        bind: () => deps.paperInk?.bind(),
       },
       {
         name: "queue-templates-select",
@@ -321,6 +330,7 @@ export function createShellGroups(deps) {
               queueLength: getActiveQueueFiles().length,
               dialogsOpen: Boolean(
                 $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open ||
+                $("reviewDeskDialog")?.open ||
                 $("paperBatchDialog")?.open || $("firstPaperDialog")?.open,
               ),
               activeElementTag: doc.activeElement?.tagName,

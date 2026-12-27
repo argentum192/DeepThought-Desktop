@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildCompactBodyHtml, buildDetailedBodyHtml, buildPendingBodyHtml } from '../public/overlay/detail-card.js';
 import {
   DETAIL_FILTER_STORAGE_KEY,
   ScoreOverlay,
@@ -48,6 +49,26 @@ test('buildFastPassSummary generates human-readable summary from scoring points'
   assert.ok(summary.includes('拆删查过程、离子方程式'));
 });
 
+test('重新打开已保存的单模型成绩时保留原理由，不冒充快判或推测把握', () => {
+  const item = {
+    questionDef: { maxScore: 2 },
+    result: { route: 'single_model', score: 2, fullReason: '颜色变化写对了 <原文>' },
+  };
+  for (const render of [buildDetailedBodyHtml, buildCompactBodyHtml]) {
+    const html = render(item, []);
+    assert.match(html, /颜色变化写对了 &lt;原文&gt;/);
+    assert.doesNotMatch(html, /快判|较高|<原文>/);
+  }
+  item.result.fullReason = '';
+  assert.equal(buildFastPassSummary(item), '主评给出 2 分。');
+  item.result.score = null;
+  item.result.candidateScore = 0;
+  assert.match(buildFastPassSummary(item), /建议给 0 分.*尚未计入/);
+  assert.doesNotMatch(buildPendingBodyHtml({ state: 'grading' }, true), /快判|复核|终审/);
+  assert.match(buildPendingBodyHtml({ state: 'grading' }), /快判/);
+  assert.doesNotMatch(buildFastPassSummary({ ...item, result: { route: 'decision', score: 2 } }), /较高|把握/);
+});
+
 test('collectQualityFlags surfaces legibility, crop, blank, and stage error alerts', () => {
   const flags = collectQualityFlags({
     review: {
@@ -86,7 +107,7 @@ test('resolvePointBreakdown falls back cleanly to decision.pointMarks when point
   assert.equal(rows[1].status, 'missed');
   assert.equal(
     describeRoute({ route: 'decision', decision: { confidence: 0.91 } }, false).label,
-    '快判直通 91%',
+    '快判通过 91%',
   );
   assert.equal(describeRoute({ route: 'decision' }, true).label, '教师已改分');
 });

@@ -24,7 +24,7 @@
 #include <vector>
 
 #ifndef PG_DESKTOP_VERSION
-#define PG_DESKTOP_VERSION "2.4.2"
+#define PG_DESKTOP_VERSION "3.0.0-rc.1"
 #endif
 #define PG_WIDEN2(x) L##x
 #define PG_WIDEN(x) PG_WIDEN2(x)

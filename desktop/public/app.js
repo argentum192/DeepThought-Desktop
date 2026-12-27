@@ -19,6 +19,7 @@ import { createSettingsWiring } from "./app/settings-wiring.js";
 import { createShellGroups } from "./app/shell-groups.js";
 import { createWorkspaces } from "./app/workspaces.js";
 import { createAppBoot } from "./app/bootstrap.js";
+import { createPaperInkPanel } from "./app/paper-ink-panel.js";
 
 const $ = (id) => document.getElementById(id);
 const apiJson = (url, options = {}) => sharedApiJson(url, options);
@@ -40,6 +41,7 @@ Object.defineProperty(state, "config", {
 });
 
 function setStatus(message, kind = "info") {
+  $("appFooter").dataset.messageView = state.view;
   $("statusMessage").textContent = message;
   const dot = $("statusDot");
   dot.className =
@@ -102,6 +104,7 @@ const scoreOverlay = new ScoreOverlay({
   onRegrade: (item) => gradeCurrentItemRegrade(item, false),
   onDeepReview: (item) => gradeCurrentItemRegrade(item, true),
   onPreviewCrop: (item) => gradeView.openCropPreviewDialog(item),
+  onDetailsRendered: () => sharedDeps.paperInk.annotate(),
 });
 
 const inlineEditor = new BoxCanvasEditor({ overlayEl: $("inlineBoxLayer") });
@@ -148,11 +151,18 @@ function analyzeActivePaper() {
 function saveCurrentGradedSnapshotToCache(opts = {}) {
   return gradingController.saveSnapshotToCache(opts);
 }
-function gradeCurrentItemRegrade(item, forceReview) {
-  return gradingController.regradeQuestion(item, { forceReview });
+let activeQuestionRequests = 0;
+async function gradeCurrentItemRegrade(item, forceReview) {
+  activeQuestionRequests++;
+  try {
+    return await gradingController.regradeQuestion(item, { forceReview });
+  } finally {
+    activeQuestionRequests--;
+  }
 }
 
 const sharedDeps = {
+  get questionBusy() { return activeQuestionRequests > 0; },
   get navigation() { return navigation; },
   getElement: $,
   analyzeActivePaper,
@@ -248,6 +258,7 @@ const sharedDeps = {
   updateTotalsBar: (...args) => gradeView.updateTotalsBar(...args),
 };
 
+sharedDeps.paperInk = createPaperInkPanel(sharedDeps);
 const autoNext = createAutoNextPanel(sharedDeps);
 const stageUi = createStageUi(sharedDeps);
 const gradeView = createGradeView(sharedDeps);
@@ -304,6 +315,9 @@ gradingController = createGradingController({
     },
     updateTotalsBar: gradeView.updateTotalsBar,
     renderFolderQueue: stageUi.renderFolderQueue,
+    onWholeCommitted: run => sharedDeps.paperInk.gradeSaved(run.folderKey, [{
+      name: run.fileName, key: run.fileKey, mtimeMs: run.mtimeMs,
+    }]),
     updateAppStatusBadge: stageUi.updateAppStatusBadge,
     cancelAutoNext: autoNext.cancelAutoNext,
     getPaperCanvas: () => paperView.getPaperCanvas(),

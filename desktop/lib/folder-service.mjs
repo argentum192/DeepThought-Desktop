@@ -164,7 +164,7 @@ export async function listScannedFolder(rawPath, { sortOrder = 'name-asc' } = {}
  * Safely read a single image file directly inside the configured scanner folder.
  * Strictly blocks directory traversal, nested paths, and non-image extensions.
  */
-export async function readFolderImage(rawFolderPath, rawFileName) {
+export async function readFolderImage(rawFolderPath, rawFileName, { maxBytes = Infinity } = {}) {
   const folderPath = await resolveFolderPath(rawFolderPath);
   const name = String(rawFileName || '').trim();
   if (
@@ -200,6 +200,7 @@ export async function readFolderImage(rawFolderPath, rawFileName) {
     throw badRequest('目标不是有效图片文件', 400);
   }
 
+  if (st.size > maxBytes) throw badRequest('原图已更新，请刷新扫描目录。', 409);
   const bytes = await readFile(target);
   return {
     name,

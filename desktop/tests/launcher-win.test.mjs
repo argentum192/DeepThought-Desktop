@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DESKTOP_VERSION } from '../lib/version.mjs';
 import { acquirePort4318Lock } from './helpers/port-lock.mjs';
 import { stageCodeTree, REPO_ROOT, DESKTOP_DIR } from './helpers/stage-code-tree.mjs';
 
@@ -166,6 +167,15 @@ function getProcessInfo(pid) {
 
 test('[e2e-local] W05 launcher: PE static CRT GUI binary and C++ source native invariants', () => {
   const exe = ensureBuiltExe();
+  if (DESKTOP_VERSION.includes('-rc.')) {
+    const check = spawnSync('powershell.exe', [
+      '-NoProfile', '-Command',
+      '$v = (Get-Item -LiteralPath $env:PG_TEST_EXE).VersionInfo; ' +
+      'if (!$v.IsPreRelease) { exit 1 }; $v.ProductVersion; $v.FileVersion',
+    ], { encoding: 'utf8', windowsHide: true, env: { ...process.env, PG_TEST_EXE: exe } });
+    assert.equal(check.status, 0, 'RC launcher must carry a prerelease version resource');
+    assert.deepEqual(check.stdout.trim().split(/\r?\n/), [DESKTOP_VERSION, DESKTOP_VERSION]);
+  }
   const pe = readPeInfo(exe);
   assert.equal(pe.machine, 0x8664, 'must be x64 PE');
   assert.equal(pe.magic, 0x20b, 'must be PE32+');
@@ -337,6 +347,7 @@ test('[e2e-local] W05 real PaperGrader.exe lifecycle, double-click, port ownersh
       assert.equal(health.ok, true);
       assert.equal(health.app, 'gemini-paper-grader-desktop');
       assert.equal(health.platform, 'win32');
+      assert.equal(health.version, DESKTOP_VERSION);
       assert.equal('isWsl' in health, false);
 
       // Verify instance record & service process identity

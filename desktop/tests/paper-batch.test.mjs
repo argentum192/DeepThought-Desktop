@@ -134,7 +134,7 @@ test('双面队列固定选正面模板时显示冲突页数，取消不启动�
   t.after(dispose);
   getElement('btnBatchGrade').dispatchEvent(new Event('click'));
   assert.match(getElement('paperBatchPlan').textContent, /背面用「F」.*标为正面/);
-  assert.match(getElement('paperBatchStatus').textContent, /2 页的面次/);
+  assert.match(getElement('paperBatchStatus').textContent, /2 页的正反面与模板不一致.*题框/);
   getElement('btnBatchStart').dispatchEvent(new Event('click'));
   await nextTurn();
   assert.equal(prompts.length, 1);

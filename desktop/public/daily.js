@@ -5,13 +5,18 @@ import {
   normalizeScanMode,
 } from './scan-order.js';
 import { createCropSettings, cropFromScan } from './daily/crop-settings.js';
+import { createInkPanel } from './daily/ink-panel.js';
+import { createRegistrationPanel } from './daily/registration-panel.js';
+import { findReference, matchScans, referenceFor } from './daily/registration-match.js';
 import { pendingCount, isQueued } from './daily/cross-review.js';
 import { setupUsage } from './daily/usage.js';
+import { createDailyBudget } from './daily/budget.js';
+import { dailyStrategies, syncDailyPreset } from './shared/strategy-presets.js';
 import { planConflicts } from './daily/conflicts.js';
 import { buildReviewLog } from './daily/review-log.js';
 import { createWorkspace, dailyProgress, needsTeacher } from './daily/workspace.js';
 import { parseRules, verdict, markKind } from './daily-rules.js';
-import { accuracyPreview, maskPreview } from './print-mask.js';
+import { accuracyPreview, maskCenter, maskPreview } from './print-mask.js';
 import { createDailyRequest } from './shared/http.js';
 import { normalizeConcurrency } from './shared/concurrency.js';
 import {
@@ -71,7 +76,6 @@ import { buildExecutionPlan } from './shared/execution-plan.js';
 import { adaptivePageImage } from './daily/adaptive-image.js';
 import {
   MAX_PAGE_SIDE,
-  TRANSCRIBE_FIRST,
   normalizeVisionStrategy,
   shortStrategyLabel,
   visionStrategyLabel,
@@ -100,11 +104,13 @@ export function createDailyController({
     stop = false,
     placing = '';
   let records = new Map();
+  let revision = 0;
   let reviewCursor;
   const reviewFields = new Map();
   let confirmedPairing = '';
   const pairingReview = () => dailyPairingReview(pages, records, confirmedPairing);
   let positions = {};
+  let positionSources = {};
   let providerInfo = null;
   let trialPreview = null;
   let penCapArmed = false;
@@ -194,7 +200,33 @@ export function createDailyController({
     refresh: render,
     cancelPlacement: () => {
       placing = '';
+      registration.cancel();
     },
+  });
+  const registration = createRegistrationPanel({
+    $, bind, notice, refresh: render,
+    cancelPlacement: () => { placing = ''; },
+    proof: () => saveMask(false),
+    reference: (page) => findReference(page, pages, positions[page.side], positionSources[page.side]),
+    match: (sample, page, dims) => matchScans(imageUrl(sample), imageUrl(page), dims),
+    persist: ({ page, rows }, next) => locked(async () => {
+      if (pages[index] !== page || records.get(page.name) !== rows)
+        throw new Error('当前页已变化，请重新校准。');
+      const reset = !next[0].pageRegistration;
+      if (reset && !askConfirm('重置本页的偏移和转角？保留手调位置和分数，其他页不变。')) return;
+      try {
+        await repository.saveRecord(pageKey(page), next, {
+          expectedRecord: JSON.stringify(rows),
+        });
+      } catch (err) {
+        if (err.code !== 'DAILY_RECORD_CHANGED') throw err;
+        if (Array.isArray(err.current)) records.set(page.name, err.current);
+        else records.delete(page.name);
+        throw new Error('当前页已在其他窗口更新，已刷新记录，请重新校准。');
+      }
+      records.set(page.name, next);
+      notice(reset ? '本页校准已重置。' : '已保存本页校准，其他页和手调位置保持不变。');
+    }),
   });
   function notice(message, error = false) {
     if (!$('batchSettings').hidden) {
@@ -217,6 +249,15 @@ export function createDailyController({
     });
   }
   setupUsage({ $, bind, request, download, getRecords: () => records });
+  const dailyBudget = createDailyBudget({ $, bind });
+  const ink = createInkPanel({
+    $, bind, signal: listeners.signal, fields: reviewFields, savePrefs, imageUrl, download, notice, el,
+    refresh: render,
+    context: () => ({
+      folder, pages, current: pages[index], records, busy: busy || registration.active,
+      trial: Boolean(trialPreview), rules: { front: $('front').value, back: $('back').value },
+    }),
+  });
   function bind(id, event, fn) {
     $(id).addEventListener(
       event,
@@ -250,7 +291,7 @@ export function createDailyController({
   function clearTrialPreview() {
     trialPreview = null;
   }
-  function savePrefs({ rememberMode = false } = {}) {
+  function savePrefs({ rememberMode = false, inkReview } = {}) {
     const folderSnapshot = folder;
     if (!folderSnapshot) return;
     const settings = Object.fromEntries(
@@ -264,7 +305,9 @@ export function createDailyController({
           ...readDailyPrefs(folderSnapshot),
           ...settings,
           positions,
+          positionSources,
           cropTemplates: crops.prefs,
+          ...(inkReview ? { inkReview } : {}),
           visionStrategy: currentVisionStrategy(),
           conflictPolicy: conflictPolicy(),
           batchSide: $('batchSide').value,
@@ -277,6 +320,8 @@ export function createDailyController({
     );
   }
   async function reloadResults() {
+    ink.dispose();
+    revision++;
     confirmedPairing = '';
     $('allowPending').checked = false;
     const folderSnapshot = folder;
@@ -295,6 +340,7 @@ export function createDailyController({
       }),
     );
     records = new Map(entries.filter(([, v]) => v));
+    ink.reload(readDailyPrefs(folderSnapshot).inkReview);
   }
   async function selectFolder(listing, firstSide) {
     const missing = listing.missing;
@@ -312,6 +358,7 @@ export function createDailyController({
       prefs.positions && typeof prefs.positions === 'object'
         ? prefs.positions
         : {};
+    positionSources = { ...prefs.positionSources };
     for (const id of ['front', 'back', ...dimensions])
       $(id).value = prefs[id] ?? $(id).defaultValue ?? '';
     const dp = normalizeDecisionPrefs(prefs.decisionPrefs);
@@ -471,7 +518,8 @@ export function createDailyController({
     $('scan').onload = null;
     list.replaceChildren();
     markers.replaceChildren();
-    $('sheet').style.cursor = placing ? 'crosshair' : '';
+    $('sheet').style.cursor = placing || registration.picking ? 'crosshair' : '';
+    const dims = maskDimensions();
     if (p && !blanks && positions[p.side]) {
       for (const [id, point] of Object.entries(positions[p.side])) {
         if (!isValidNormalizedPoint(point)) continue;
@@ -505,7 +553,7 @@ export function createDailyController({
       input.step = 'any';
       input.placeholder = '待核';
       input.value = b.score ?? '';
-      input.disabled = busy;
+      input.disabled = busy || registration.active;
       const saveScore = async (advance) => {
         if (busy || pages[index] !== p) return;
         try {
@@ -525,7 +573,6 @@ export function createDailyController({
       };
       input.onchange = () => saveScore(false);
       if (needsTeacher(b)) {
-        reviewFields.set(b.id, { input, row, blank: b });
         input.title = '按 Enter 保存并跳到下一处待核';
         input.onfocus = () => { reviewCursor = { page: p, id: b.id }; };
         input.onkeydown = (event) => {
@@ -537,7 +584,7 @@ export function createDailyController({
       }
       label.append(input, document.createTextNode(' / ' + b.max));
       const move = el('button', b.x === null ? '设置位置' : '调整位置');
-      move.disabled = busy;
+      move.disabled = busy || registration.active;
       move.onclick = () => {
         placing = b.id;
         $('sheet').style.cursor = 'crosshair';
@@ -546,6 +593,7 @@ export function createDailyController({
       move.hidden = !workspace.marking;
       head.append(label, move);
       const evidence = el('details');
+      reviewFields.set(b.id, { input, row, blank: b, evidence });
       evidence.open = needsTeacher(b);
       evidence.append(
         el('summary', scoreSourceLabel(b) + editTag(b) + ' · 判分依据'),
@@ -564,12 +612,15 @@ export function createDailyController({
         const kind = markKind(b);
         const mark = el('span', kind === 'review' ? '?' : undefined, 'mark');
         if (kind !== 'review') {
-          const preview = maskPreview(kind, $('width').valueAsNumber);
+          const preview = maskPreview(kind, dims.width, dims.height);
+          mark.classList.add('print-mark');
           mark.style.width = preview.width;
+          mark.style.height = preview.height;
           mark.innerHTML = preview.svg;
         }
-        mark.style.left = 100 * b.x + '%';
-        mark.style.top = 100 * b.y + '%';
+        const center = maskCenter(b, p.side, dims);
+        mark.style.left = 100 * (center.x / dims.width) + '%';
+        mark.style.top = 100 * (center.y / dims.height) + '%';
         mark.title = b.id;
         markers.append(mark);
       }
@@ -584,6 +635,12 @@ export function createDailyController({
       preview.innerHTML = rate;
       markers.append(preview);
     }
+    registration.targets.forEach(([x, y], i) => {
+      const anchor = el('span', String(i + 1), 'mark anchor');
+      anchor.style.left = 100 * x + '%';
+      anchor.style.top = 100 * y + '%';
+      markers.append(anchor);
+    });
   }
   function el0(id) {
     return typeof $ === 'function' ? $(id) : null;
@@ -627,9 +684,9 @@ export function createDailyController({
         ' · 试判 1 次 · 未保存、不计入进度'
       : trialPreview.detailOnly
         ? MODE_LABELS[trialPreview.mode] +
-          '（单模型精细试判）· 未保存、不计入进度 · 每页 1 次精细请求'
+          '（试判）· 每页一次，不保存成绩，不计入进度'
         : MODE_LABELS[trialPreview.mode] +
-          '模式试判 · 阈值 ' +
+          '模式试判 · 快判通过门槛 ' +
           trialPreview.threshold +
           '（未保存、不计入进度） · ' +
           (trialPreview.summary
@@ -694,6 +751,11 @@ export function createDailyController({
       allowPending: $('allowPending').checked === true,
     };
   }
+  function proofRecords() {
+    return registration.draft
+      ? new Map(records).set(pages[index].name, registration.draft.rows)
+      : records;
+  }
   function renderMaskSettings(sides, pairing = pairingReview()) {
     const sideControl = $('maskSide');
     if (sides.length === 1) sideControl.value = sides[0];
@@ -741,7 +803,6 @@ export function createDailyController({
         label + ' ' + selected.length + ' 页',
         '首张 ' + describe(selected[0]),
         selected.length > 1 && '末张 ' + describe(selected.at(-1)),
-        remaining && remaining + ' 页未评或待核',
         ungraded && ungraded + ' 页未评',
         pending && (allow ? '将跳过 ' : '') + pending + ' 个待核空',
         invalid && invalid + ' 处待定位',
@@ -749,6 +810,18 @@ export function createDailyController({
         .filter(Boolean)
         .join(' · ');
     maskState.title = summary.textContent;
+    // Explain the first blocker for the selected print range, not just the visible page.
+    const nextStep = el0('maskNextStep');
+    if (nextStep) {
+      const help = !pages.length ? '先在「扫描与范围」打开试卷文件夹。'
+        : registration.active || pairing.blocked || error || layoutError ? ''
+        : ungraded ? '还有 ' + ungraded + ' 页没批。回到「逐空批阅」，先批完这些页。'
+        : pending && !allow ? '还有空没定分。请到「集中复核」核对，或勾选下方选项，先跳过这些空。'
+        : invalid ? '还有 ' + invalid + ' 处没标勾叉位置。在「集中复核」里选「缺落笔位置」，逐个补上。'
+        : '';
+      nextStep.hidden = !help;
+      nextStep.textContent = help;
+    }
     const missing =
       !singleScanSide($('first').value) &&
       files.length % 2 &&
@@ -762,6 +835,13 @@ export function createDailyController({
     $('download').textContent = '下载' + label + ' PDF 蒙版';
     $('print').textContent = '打印' + label + '蒙版';
     $('download').disabled = $('print').disabled = busy || blocked;
+    if (registration.active) {
+      maskState.textContent = '本页校准中 · 整批套印暂停';
+      maskState.classList.remove('is-ready');
+      summary.textContent = '校准中的页面仅可下载本页蒙版。请先保存或取消校准。';
+      maskState.title = summary.textContent;
+      $('download').disabled = $('print').disabled = true;
+    }
   }
   function render() {
     providerInfo = configClient.get()?.provider || providerInfo;
@@ -769,10 +849,10 @@ export function createDailyController({
     const single = singleScanSide($('first').value);
     $('scopeGroup').hidden = Boolean(single);
     const scanHint = single
-      ? '每张图一份，使用' + sideName[single] + '评分表'
+      ? '每张图算一份，全部使用' + sideName[single] + '评分表。'
       : sides.length === 1
-        ? '仅处理所选面，原配对顺序不变'
-        : '';
+        ? '只批' + sideName[sides[0]] + '。每两张仍配成一份，另一面的成绩保留。'
+        : '按文件名顺序，每两张配成一份。请核对第一张是正面还是背面，漏扫一张会影响后面的配对。';
     $('scanHint').textContent = scanHint;
     $('scanHint').hidden = !scanHint;
     for (const s of ['front', 'back']) {
@@ -787,6 +867,8 @@ export function createDailyController({
     }
     const p = pages[index],
       blanks = p && positionedBlanks(p);
+    registration.sync(p, p && records.get(p.name), p && positions[p.side],
+      maskDimensions(), workspace.marking && !trialPreview, busy);
     const mode = currentMode();
     const plan = currentExecutionPlan();
     const avail = planModeAvailability(providerInfo || {}, mode, plan);
@@ -795,6 +877,7 @@ export function createDailyController({
     const progress = dailyProgress(pages, records, positions, pairing);
     if (!progress.teacherBlanks) reviewCursor = null;
     $('showUsage').disabled = !folder;
+    if ($('dailyReviewDesk')) $('dailyReviewDesk').disabled = busy || registration.active || !records.size;
 
     $('review').disabled = busy || !progress.reviewPages;
     $('review').textContent = '套印待核 ' + progress.reviewPages + ' 页 →';
@@ -812,27 +895,32 @@ export function createDailyController({
     );
     $('reviewLog').disabled = busy || pairing.blocked;
     $('proof').disabled =
-      busy ||
+      busy || registration.invalid ||
       !canBuildCurrentPageMask(
         pages,
         index,
-        records,
+        proofRecords(),
         positions,
         maskDimensions(),
         $('allowPending').checked === true,
       );
+    $('registrationProof').disabled = $('proof').disabled;
+    $('registrationProof').title = $('proof').disabled
+      ? '请先核对待核分数、所有落笔位置和纸张尺寸。'
+      : '下载本页当前预览蒙版，不写入成绩。';
     renderMaskSettings(sides, pairing);
     $('setup').disabled = busy;
     $('printing').disabled = busy;
     const aiAllowed = Boolean(plan.daily.available);
     $('pages').disabled = busy || !p;
     for (const id of ['one', 'batch']) {
-      $(id).disabled = busy || !p || !aiAllowed;
+      $(id).disabled = busy || registration.active || !p || !aiAllowed;
     }
     const queued = progress.queuedBlanks;
     const crossActive =
       effectiveMode === 'smart' && Boolean(plan.daily.crossPaperReview);
     const canResume = crossActive && queued > 0;
+    dailyBudget.update({ folder, pages, records, mode: effectiveMode, crops, queued, busy });
     $('batch').disabled ||= records.size === pages.length && !canResume;
     $('batch').textContent = canResume ? '继续批阅及复核' : '连续批阅未评页';
     crops.render(mode === 'smart');
@@ -864,6 +952,9 @@ export function createDailyController({
     const visionStrategy = plan.daily.visionStrategy;
     const adaptive = Boolean(visionStrategy);
     $('decisionMode').disabled = busy || adaptive;
+    syncDailyPreset($, plan.daily, busy, plan.providerKind);
+    $('batchConcurrencyHint').textContent = (crossActive ? '每组跨卷复核也占一个名额。' : '') +
+      '同时批的页数越多，等待时间通常越短。如果经常提示请求太多，可调到每次 1 页。';
     $('batchConcurrency').disabled = busy;
     if ($('visionStrategy')) {
       $('decisionModeLabel').hidden = adaptive;
@@ -872,28 +963,25 @@ export function createDailyController({
       $('visionStrategy').disabled = busy || !adaptive;
       $('visionStrategyHint').hidden = !adaptive;
       $('visionStrategyHint').textContent = adaptive
-        ? '按页面字迹和留白自动分区，同页图片一起判分。' +
-          (visionStrategy === TRANSCRIBE_FIRST
-            ? '先照录原笔迹，再对照评分表，可能用时更长。'
-            : '直接对照评分表批阅。') +
-          '此选择保存在当前扫描目录的设置中。'
+        ? '想比较两种读卷方式，可以先用「试判本页」。试判会使用模型额度，但不会覆盖成绩。'
         : '';
     }
     const thresholdApplicable = Boolean(plan.daily.thresholdApplicable);
     $('decisionThreshold').disabled = busy || !thresholdApplicable;
     if ($('thresholdReason')) {
-      $('thresholdReason').hidden = thresholdApplicable || adaptive;
+      $('thresholdReason').hidden = !thresholdApplicable;
       $('thresholdReason').textContent = thresholdApplicable
-        ? ''
-        : '当前模式不使用快判阈值';
+        ? '门槛越高，直接给分的空越少。把握不足时，' +
+          (effectiveMode === 'smart' ? '交给复核模型再看。' : '留给你确认。')
+        : '';
     }
     const conflictApplicable = Boolean(plan.daily.conflictPolicyApplicable);
     $('conflictPolicy').disabled = busy || !conflictApplicable;
     if ($('conflictPolicyReason')) {
-      $('conflictPolicyReason').hidden = conflictApplicable || adaptive;
+      $('conflictPolicyReason').hidden = adaptive || !aiAllowed;
       $('conflictPolicyReason').textContent = conflictApplicable
-        ? ''
-        : '当前模式不使用分数冲突设置';
+        ? '更改选项只影响之后的批阅。要处理已有分歧，先选「以复核分为准」，再点「对已有冲突采用复核分」确认。'
+        : '只有智能模式会比较两次给分。';
     }
     let open = 0;
     try {
@@ -905,21 +993,25 @@ export function createDailyController({
       busy || !open || conflictPolicy() === 'human' || !conflictApplicable;
     $('applyConflicts').textContent = '对已有 ' + open + ' 个冲突采用复核分';
     const canTrial = Boolean(aiAllowed && plan.daily.canTrial);
-    $('tryDecision').disabled = busy || !p || !canTrial;
-    $('modelInfo').textContent =
-      (modeModelLabelForPlan(mode, providerInfo || {}, plan) ||
-        '请设置视觉模型') +
-      ' · ' +
-      (adaptive
-        ? '默认低档推理 · 每页 1 次'
-        : crossSides
-          ? '智能连批 · 同题合并复核'
-          : effectiveMode !== mode
-            ? '实际执行：单模型精细（每页 1 次）'
-            : effectiveMode === 'detail'
-              ? '每页一次精细'
-              : modeCallHint(effectiveMode));
-    $('modeSwitchNote').textContent = MODE_SWITCH_NOTE;
+    $('tryDecision').disabled = busy || registration.active || !p || !canTrial;
+    const model = modeModelLabelForPlan(effectiveMode, providerInfo || {}, plan);
+    $('modelInfo').textContent = !aiAllowed ? '暂时无法批阅'
+      : '当前模型　' + model + (adaptive ? '' : ' · ' +
+        (crossSides ? '把同一空的答案放在一起复核' : modeCallHint(effectiveMode)));
+    $('modeSwitchNote').textContent = folder
+      ? '按扫描文件夹自动保存。' + MODE_SWITCH_NOTE + '。'
+      : '先选扫描文件夹，才能为这批试卷保存设置。';
+    const inkPrerequisite = el0('inkPrerequisite');
+    if (inkPrerequisite) {
+      const message = !folder ? '先打开扫描文件夹，就可以启用笔迹复核。'
+        : effectiveMode === 'fast' && aiAllowed
+          ? '快判不记录学生原文，新批的空无法比对笔迹。' +
+            (plan.daily.allowedModes.includes('detail') ? '如需检查，请改用「均衡」。' : '')
+          : effectiveMode === 'smart' && aiAllowed
+            ? '智能模式下，只能检查复核模型读出原文的空。' : '';
+      inkPrerequisite.hidden = !message;
+      inkPrerequisite.textContent = message;
+    }
     let bannerText = '';
     if ($('singleModelBanner')) {
       bannerText = plan.daily.notice || '';
@@ -930,12 +1022,8 @@ export function createDailyController({
       ? plan.daily.notice && plan.daily.notice !== bannerText
         ? plan.daily.notice
         : plan.daily.reason || avail.reason || ''
-      : effectiveMode !== mode
-        ? plan.daily.notice
-          ? plan.daily.notice === bannerText
-            ? ''
-            : plan.daily.notice
-          : `所选${MODE_LABELS[mode]}，本批按精细执行（每页 1 次）。`
+      : effectiveMode !== mode && !adaptive
+        ? `原来选的是「${MODE_LABELS[mode]}」。当前只能按「${MODE_LABELS[effectiveMode]}」批阅，原选择会保留。`
         : '';
     $('modeHint').textContent = modeHint;
     $('modeHint').hidden = !modeHint;
@@ -943,19 +1031,18 @@ export function createDailyController({
     renderScalePreview(effectiveMode);
 
     $('reusePositions').disabled =
-      busy ||
+      busy || registration.active ||
       !p ||
       !records.has(p.name) ||
       !canReusePositionsForPage(positionedBlanks(p), currentRuleIds(p.side));
     $('clearPositions').disabled =
-      busy || !p || !Object.hasOwn(positions, p.side) || !positions[p.side];
-    $('positionHint').textContent = !p
-      ? ''
-      : !positions[p.side]
-        ? NO_POSITION_HINT
-        : blanks && blanks.some((b) => !isValidNormalizedPoint([b.x, b.y]))
-          ? '部分空缺少有效落笔位置，可手动设置或复用完整预设。'
-          : '已设置' + sideName[p.side] + '落笔位置';
+      busy || registration.active || !p || !Object.hasOwn(positions, p.side) || !positions[p.side];
+    const unplaced = blanks?.filter(b => !isValidNormalizedPoint([b.x, b.y])).length || 0;
+    $('positionHint').textContent = !blanks?.length ? ''
+      : unplaced === blanks.length ? NO_POSITION_HINT + '。点「设置位置」，再点原图上要印勾叉的地方。'
+      : unplaced ? '还有 ' + unplaced + ' 空没标位置。点「设置位置」，再点原图上要印勾叉的地方。'
+      : blanks[0].pageRegistration ? '本页已校准。手动调过的空按你选的位置打印。'
+      : '本页每一空都有勾叉位置。需要微调时，点该空的「调整位置」。';
 
     $('progress').textContent =
       '已评 ' +
@@ -1007,6 +1094,7 @@ export function createDailyController({
       $('ruleCount').textContent = e.message;
     }
     workspace.update({
+      inkEnabled: ink.enabled,
       folder,
       page: p,
       blanks,
@@ -1037,7 +1125,10 @@ export function createDailyController({
         !penCapClicked || !settled;
       $('redPenOffDutyNote').textContent = '这次，轮到老师交卷了。';
     }
-    renderBlanks(p, blanks);
+    $('scoreReview').disabled ||= registration.active;
+    $('review').disabled ||= registration.active;
+    renderBlanks(p, registration.draft?.blanks || blanks);
+    ink.render();
   }
   async function grade(batch) {
     if (!batch && !pages[index]) return;
@@ -1046,7 +1137,7 @@ export function createDailyController({
     if (!plan.daily.available) {
       notice(
         (plan.daily.reason || plan.daily.notice || '当前配置不能发送试卷') +
-          '（未发送试卷；可继续离线查看、手工校正与导出已有结果）',
+          ' 试卷没有发出。你仍可查看、手动修改和导出已有成绩。',
         true,
       );
       return;
@@ -1055,6 +1146,7 @@ export function createDailyController({
     penCapClicked = false;
     const concurrency = normalizeConcurrency($('batchConcurrency').value);
     const activePages = new Set();
+    const committedPages = new Set();
     let lastSavedIndex = -1;
     let failedPage;
     let draining = false;
@@ -1070,9 +1162,10 @@ export function createDailyController({
     try {
       const policy = conflictPolicy();
       const effectiveMode = plan.daily.effectiveMode;
-      const submit = meteredRequest(
+      const metered = meteredRequest(
         batch ? 'batch' : records.has(pages[index].name) ? 'regrade' : 'page',
       );
+      const submit = batch ? dailyBudget.guard(metered) : metered;
       const crossReview =
         batch && effectiveMode === 'smart' && plan.daily.crossPaperReview
           ? {
@@ -1142,6 +1235,7 @@ export function createDailyController({
         },
         onPageSaved: (p, usage) => {
           activePages.delete(p);
+          committedPages.add(p);
           // Show committed results and keep the preview moving in scan order
           // even when a slower page finishes after a later one.
           lastSavedIndex = Math.max(lastSavedIndex, pages.indexOf(p));
@@ -1175,8 +1269,13 @@ export function createDailyController({
             : result.message,
         );
       }
+      if (!stop) ink.gradeSaved(committedPages);
     } catch (err) {
       if (failedPage) index = pages.indexOf(failedPage);
+      if (err.code === 'BUDGET_LIMIT') {
+        notice(err.message + '已保存的进度保留，点「连批预算」调整。', true);
+        return;
+      }
       if (err.code === 'DAILY_RECORD_CHANGED') {
         clearTrialPreview();
         notice(err.message, true);
@@ -1185,7 +1284,7 @@ export function createDailyController({
       notice(
         (failedPage ? failedPage.name + ' · ' : '') +
           err.message +
-          '（已保存进度保留，未自动更换供应商或判 0 分；可点击「连续批阅未评页」重试失败单元）',
+          ' 已完成的页面已保存。出错的部分没有换模型重批，也没有记 0 分。可点「' + $('batch').textContent + '」继续。',
         true,
       );
     } finally {
@@ -1258,7 +1357,7 @@ export function createDailyController({
           ' · ' +
           (res.summary?.imageCount ?? 1) +
           ' 张图 · 试判 1 次，未保存'
-        : '试判本次：单模型/精细调用 1 次（计入试判用量，未写入正式成绩）';
+        : '本次试判使用模型 1 次。已计入用量，没有写入正式成绩。';
     } else {
       const res = await meteredRequest('trial')('/api/daily/decide', {
         image,
@@ -1318,13 +1417,15 @@ export function createDailyController({
     );
   }
   function maskBlob(all) {
+    if (all && registration.active) throw new Error('请先保存或取消本页校准。');
+    if (!all && registration.invalid) throw new Error('请先核对本页校准位置。');
     const bytes = buildDailyMaskPdfBytes({
       all,
       confirmedPairing,
       ...maskOptions(),
       pages,
       currentIndex: index,
-      records,
+      records: all ? records : proofRecords(),
       positions,
       dimensions: maskDimensions(),
     });
@@ -1377,11 +1478,12 @@ export function createDailyController({
   $('scan').onerror = () =>
     notice('读取原图失败，文件或扫描目录可能已改变，请重新打开目录。', true);
   $('sheet').onclick = (e) => {
-    if (!placing || busy || !$('scan').naturalWidth) return;
+    if ((!placing && !registration.picking) || busy || !$('scan').naturalWidth) return;
     const box = $('scan').getBoundingClientRect(),
       id = placing;
     const x = (e.clientX - box.left) / box.width,
       y = (e.clientY - box.top) / box.height;
+    if (registration.picking) return registration.pick([x, y]);
     if (x >= 0 && x <= 1 && y >= 0 && y <= 1)
       locked(() => changeBlank(id, { x, y })).catch((err) =>
         notice(err.message, true),
@@ -1402,8 +1504,10 @@ export function createDailyController({
           .value.split(/\r?\n/)
           .map((line) => line.split('|')[0].trim())
           .filter(Boolean);
-        if (ids.some((key) => !Object.hasOwn(positions[id], key)))
+        if (ids.some((key) => !Object.hasOwn(positions[id], key))) {
           delete positions[id];
+          delete positionSources[id];
+        }
       }
       if (id === 'front' || id === 'back' || id === 'first')
         clearTrialPreview();
@@ -1455,6 +1559,17 @@ export function createDailyController({
       );
     }),
   );
+  if ($('dailyPreset')) bind('dailyPreset', 'change', () => {
+    if (busy) return;
+    const key = $('dailyPreset').value;
+    const values = dailyStrategies(currentExecutionPlan().daily)[key];
+    if (!values) return;
+    for (const [id, value] of Object.entries(values)) $(id).value = String(value);
+    savePrefs();
+    clearTrialPreview();
+    render();
+    notice(folder ? '批阅方式已为这个文件夹保存，原有成绩保留。' : '已切换批阅方式。选好文件夹后，请再确认一次。');
+  });
   bind('decisionMode', 'change', async () => {
     savePrefs();
     clearTrialPreview();
@@ -1466,7 +1581,8 @@ export function createDailyController({
   bind('batchConcurrency', 'change', () => {
     savePrefs();
     notice(
-      '连批并发数已设为 ' + $('batchConcurrency').value + '，下次连批生效。',
+      folder ? '下次连批时，最多同时批 ' + $('batchConcurrency').value + ' 页。'
+        : '先选扫描文件夹，再为这批试卷设置同时批阅的页数。',
     );
   });
   if ($('visionStrategy'))
@@ -1484,7 +1600,8 @@ export function createDailyController({
     savePrefs();
     clearTrialPreview();
     render();
-    notice('冲突处理已保存。已有成绩保持不变。');
+    notice(folder ? '分歧处理方式已保存。已有成绩保持不变。'
+      : '先选扫描文件夹，再为这批试卷保存分歧处理方式。');
   });
   bind('applyConflicts', 'click', () =>
     locked(async () => {
@@ -1519,7 +1636,7 @@ export function createDailyController({
     savePrefs();
     clearTrialPreview();
     render();
-    notice('快判阈值已更新为 ' + dp.threshold + '。' + MODE_SWITCH_NOTE);
+    notice('快判通过门槛已改为 ' + dp.threshold + '。' + MODE_SWITCH_NOTE);
   });
   bind('tryDecision', 'click', () => locked(runTrial));
   bind('resumeCrossConfig', 'click', () =>
@@ -1530,7 +1647,7 @@ export function createDailyController({
         !isLocalDecisionModelId(p.googleModels?.decision)
       ) {
         notice(
-          '原 Google Decisions 配置不完整（缺少 Google Key 或快判模型不是 gemini-decision），无法直接切回继续；可点「转人工」把这些空交教师定分。',
+          '请先在「模型连接」中核对 Google 密钥和快判模型，或点「转人工」自己给这些空定分。',
           true,
         );
         return;
@@ -1539,7 +1656,7 @@ export function createDailyController({
       providerInfo = configClient.get()?.provider || p;
       $('decisionMode').value = 'smart';
       savePrefs();
-      notice('已切回 Google 原生配置与智能模式，正在继续原跨卷复核队列。');
+      notice('已切回 Google 的「智能」模式，继续复核上次没批完的空。');
       await grade(true);
     }),
   );
@@ -1586,7 +1703,7 @@ export function createDailyController({
       clearTrialPreview();
       render();
       notice(
-        '已将等待队列中的空转为分数待教师确认（保持待核，不当作 0 分，未发送任何裁片）。',
+        '这些空已交给你定分，没有记 0 分，也没有发出答案图片。',
       );
     }),
   );
@@ -1616,11 +1733,12 @@ export function createDailyController({
           sideName[side] +
           '未手调的空' +
           (overwriting ? '，并覆盖本面已有预设' : '') +
-          '。原页面分数与手调位置保持不变，继续吗？',
+          '。保留分数、手调位置及已独立校准的参照位置。其他同面页可用本页原图辅助匹配，继续吗？',
       );
       if (!ok) return;
       const preset = buildPresetFromBlanks(visible, ids);
       positions = { ...positions, [side]: preset };
+      positionSources[side] = referenceFor(p, preset);
       savePrefs();
       render();
       notice('已将本页位置用于本目录同面未手调的空（预设已保存）。');
@@ -1639,6 +1757,7 @@ export function createDailyController({
         return;
       const next = { ...positions };
       delete next[side];
+      delete positionSources[side];
       positions = next;
       savePrefs();
       render();
@@ -1693,6 +1812,7 @@ export function createDailyController({
         }
         clearTrialPreview();
         positions = anchors;
+        for (const s of sides) delete positionSources[s];
         for (const s of sides) $(s).value = obj[s];
         savePrefs({ rememberMode: mode !== selected });
         await reloadResults();
@@ -1743,6 +1863,7 @@ export function createDailyController({
         clearTrialPreview();
         for (const s of sides) {
           delete positions[s];
+          delete positionSources[s];
           $(s).value = result[s];
         }
         savePrefs();
@@ -1817,6 +1938,59 @@ export function createDailyController({
       .querySelector('.attention')
       ?.scrollIntoView({ block: 'nearest' });
   });
+  function focusReviewField(i, id) {
+    const page = pages[i];
+    index = i;
+    placing = '';
+    clearTrialPreview();
+    reviewCursor = { page, id };
+    render();
+    const { input, row, blank, evidence, inkHint, inkView } = reviewFields.get(id);
+    evidence.open = true;
+    (inkHint ? inkView : input).focus({ preventScroll: true });
+    row.scrollIntoView({ block: 'nearest' });
+    if (inkHint || isValidNormalizedPoint([blank.x, blank.y])) {
+      const y = inkHint ? (inkHint.rect[1] + inkHint.rect[3]) / 2 : blank.y;
+      const scan = $('scan'), pane = $('scanScroll');
+      const center = () => {
+        pane.scrollTop = Math.max(0, scan.offsetHeight * y - pane.clientHeight / 2);
+      };
+      if (scan.complete) center();
+      else scan.onload = center;
+    }
+  }
+  function getReviewState() {
+    const visible = pages.filter((p) => records.has(p.name));
+    return {
+      pages, busy: busy || registration.active, folder, index, revision,
+      inkHints: ink.hints(),
+      records: new Map(visible.map((p) => [p.name, positionedBlanks(p)])),
+    };
+  }
+  async function openReviewItem(pageName, blankId, expectedRevision = revision, beforeFocus) {
+    if (busy) throw new Error('逐空批阅忙碌中，请稍后重试。');
+    if (registration.active) throw new Error('请先保存或取消本页校准。');
+    const i = pages.findIndex((p) => p.name === pageName);
+    const page = pages[i];
+    const changed = () => new Error('逐空记录或批阅范围已变化，请刷新复核列表。');
+    if (!page || expectedRevision !== revision) throw changed();
+    const key = pageKey(page);
+    await locked(async () => {
+      const latest = await repository.loadRecord(key);
+      if (JSON.stringify(latest) !== JSON.stringify(records.get(pageName))) {
+        if (latest) records.set(pageName, latest);
+        else records.delete(pageName);
+        throw changed();
+      }
+    });
+    if (expectedRevision !== revision || pages[i] !== page ||
+        JSON.stringify(key) !== JSON.stringify(pageKey(page))) throw changed();
+    const blank = positionedBlanks(page)?.find((b) => b.id === blankId);
+    if (!blank) throw changed();
+    beforeFocus?.();
+    workspace.showReviewItem(!isValidNormalizedPoint([blank.x, blank.y]));
+    focusReviewField(i, blank.id);
+  }
   function jumpToReview() {
     if (busy || !pages.length) return;
     const current = records.get(pages[index].name) || [];
@@ -1830,22 +2004,7 @@ export function createDailyController({
       const rows = records.get(page.name) || [];
       const target = (step ? rows : rows.slice(after + 1)).find(needsTeacher);
       if (!target) continue;
-      index = i;
-      placing = '';
-      clearTrialPreview();
-      reviewCursor = { page, id: target.id };
-      render();
-      const { input, row, blank } = reviewFields.get(target.id);
-      input.focus({ preventScroll: true });
-      row.scrollIntoView({ block: 'nearest' });
-      if (isValidNormalizedPoint([blank.x, blank.y])) {
-        const scan = $('scan'), pane = $('scanScroll');
-        const center = () => {
-          pane.scrollTop = Math.max(0, scan.offsetHeight * blank.y - pane.clientHeight / 2);
-        };
-        if (scan.complete) center();
-        else scan.onload = center;
-      }
+      focusReviewField(i, target.id);
       return;
     }
   }
@@ -1911,11 +2070,15 @@ export function createDailyController({
   }
   return {
     sync,
+    getReviewState,
+    openReviewItem,
     showSettings: workspace.showSettings,
     dispose() {
       stop = true;
       deferredSync = null;
       listeners.abort();
+      ink.dispose();
+      dailyBudget.dispose();
       $('scan').onload = $('scan').onerror = $('sheet').onclick = null;
       reviewFields.clear();
       for (const side of ['front', 'back'])

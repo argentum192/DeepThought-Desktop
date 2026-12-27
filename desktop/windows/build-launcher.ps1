@@ -108,12 +108,16 @@ if (-not $ObjDir) {
 }
 New-Item -ItemType Directory -Force -Path $buildObjDir | Out-Null
 
-$vparts = $Version.Split('.')
-$v0 = [int]$vparts[0]
-$v1 = 0
-$v2 = 0
-if ($vparts.Count -gt 1) { $v1 = [int]$vparts[1] }
-if ($vparts.Count -gt 2) { $v2 = [int]$vparts[2] }
+# Win32 FILEVERSION is numeric. Keep the complete release candidate version
+# in the display strings and launcher handshake, and mark the PE as prerelease.
+$matchVersion = [regex]::Match($Version, '^([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.[1-9][0-9]*)?$')
+if (-not $matchVersion.Success) { throw "Expected x.y.z or x.y.z-rc.N, got '$Version'." }
+$v0 = [uint16]$matchVersion.Groups[1].Value
+$v1 = [uint16]$matchVersion.Groups[2].Value
+$v2 = [uint16]$matchVersion.Groups[3].Value
+$isCandidate = $matchVersion.Groups[4].Success
+$displayVersion = if ($isCandidate) { $Version } else { "$Version.0" }
+$fileFlags = if ($isCandidate) { 'VS_FF_PRERELEASE' } else { '0x0L' }
 
 $rcPath = Join-Path $buildObjDir 'version.rc'
 $resPath = Join-Path $buildObjDir 'version.res'
@@ -126,7 +130,7 @@ $rcContent = @"
 FILEVERSION $v0,$v1,$v2,0
 PRODUCTVERSION $v0,$v1,$v2,0
 FILEFLAGSMASK 0x3fL
-FILEFLAGS 0x0L
+FILEFLAGS $fileFlags
 FILEOS 0x40004L
 FILETYPE 0x1L
 FILESUBTYPE 0x0L
@@ -137,11 +141,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Deep Thought"
       VALUE "FileDescription", "Deep Thought Desktop"
-      VALUE "FileVersion", "$Version.0"
+      VALUE "FileVersion", "$displayVersion"
       VALUE "InternalName", "PaperGrader"
       VALUE "OriginalFilename", "PaperGrader.exe"
       VALUE "ProductName", "Deep Thought Desktop"
-      VALUE "ProductVersion", "$Version.0"
+      VALUE "ProductVersion", "$displayVersion"
     END
   END
   BLOCK "VarFileInfo"

@@ -153,8 +153,8 @@ test('单模型只启用主评自评门槛，暂不生效的设置不会被提�
   assert.equal(els.cfgMode.disabled, false);
   await controller.saveProvider();
   assert.match(els.cfgKeyBadge.textContent, /未验证/);
-  assert.match(els.cfgPolicyCapabilityNote.textContent, /快判、独立复核和自动终审设置暂不生效/);
-  assert.equal(els.cfgReviewThresholdLabel.textContent, '主评自评门槛');
+  assert.match(els.cfgPolicyCapabilityNote.textContent, /只用一个模型.*由你确认.*灰色选项暂不生效.*保留/);
+  assert.equal(els.cfgReviewThresholdLabel.textContent, '主评通过门槛');
   for (const id of ['cfgMode', 'cfgThreshold', 'cfgCompareAll']) assert.equal(els[id].disabled, true);
   assert.equal(els.cfgReviewThreshold.disabled, false);
   els.cfgReviewThreshold.value = '0.93';
@@ -167,7 +167,7 @@ test('单模型只启用主评自评门槛，暂不生效的设置不会被提�
   els.cfgGoogleKey.value = 'dummy';
   await controller.saveProvider();
   for (const id of ['cfgMode', 'cfgThreshold', 'cfgCompareAll']) assert.equal(els[id].disabled, false);
-  assert.equal(els.cfgReviewThresholdLabel.textContent, '复核自评门槛');
+  assert.equal(els.cfgReviewThresholdLabel.textContent, '复核通过门槛');
 });
 
 test('试连明确标识未测快判，修改 Key 后过期提示与晚到的响应都不会误报', async () => {
@@ -181,7 +181,7 @@ test('试连明确标识未测快判，修改 Key 后过期提示与晚到的响
   assert.equal((await old).reason, 'stale');
   assert.equal(els.providerTestStatusText.textContent, '');
   await controller.testProvider();
-  assert.match(els.providerTestStatusText.textContent, /未测试 Decisions/);
+  assert.match(els.providerTestStatusText.textContent, /本次未测试快判模型/);
   els.cfgGoogleReview.value = 'other';
   await els.cfgGoogleReview.dispatch('input');
   assert.equal(els.providerTestStatusText.textContent, '');
@@ -253,7 +253,7 @@ test('B07 provider Google/custom switch, fake keys, proxy and key hygiene via co
   r.els.cfgCustomKey.value = 'fake-model-list-key';
   await r.controller.fetchCustomModels();
   assert.equal(r.els.cfgModelDatalist.children.length, 3);
-  assert.ok(r.els.providerTestLog.textContent.includes('已获取 3 个模型'));
+  assert.ok(r.els.providerTestLog.textContent.includes('已找到 3 个模型'));
 
   // Mock connection test (no real fetch performed by controller).
   await r.controller.testProvider();

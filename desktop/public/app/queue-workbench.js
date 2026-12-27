@@ -137,7 +137,8 @@ export function createQueueWorkbench(deps) {
     session: queueSession,
     getActiveQueueFiles,
     getCachedEntryForQueueItem,
-    isDocumentHidden: () => document.hidden || state.view !== "grade" || state.dailyBusy,
+    isDocumentHidden: () => document.hidden || state.view !== "grade" || state.dailyBusy ||
+      Boolean($("paperBatchDialog")?.open && $("paperBatchContinuous")?.checked),
     hooks: {
       renderQueue: () => renderFolderQueue(),
       syncPaneUi: () => syncQueuePaneUi(),

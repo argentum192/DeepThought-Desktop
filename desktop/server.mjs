@@ -19,6 +19,8 @@ import { registerFolderRoutes } from './lib/http/routes/folder.mjs';
 import { registerRecordsRoutes } from './lib/http/routes/records.mjs';
 import { registerExportRoutes } from './lib/http/routes/export.mjs';
 import { registerDailyRoutes } from './lib/http/routes/daily.mjs';
+import { registerEduOcrRoutes } from './lib/http/routes/eduocr.mjs';
+import { createEduOcr } from './lib/eduocr.mjs';
 import { registerTemplatesRoutes } from './lib/http/routes/templates.mjs';
 import { registerSettingsRoutes } from './lib/http/routes/settings.mjs';
 import { registerGradingRoutes } from './lib/http/routes/grading.mjs';
@@ -31,6 +33,7 @@ export function createDesktopServer({
   fetcher,
   folderPicker = pickFolderNative,
   store: injectedStore = null,
+  eduOcr = createEduOcr(),
 } = {}) {
   const store = injectedStore || createStore({ dataDir });
   const effectiveFetcher =
@@ -54,6 +57,7 @@ export function createDesktopServer({
   registerRecordsRoutes(router, routeDeps);
   registerExportRoutes(router, routeDeps);
   registerDailyRoutes(router, { ...routeDeps, dataDir: dataDir ?? DATA_DIR });
+  registerEduOcrRoutes(router, { store, eduOcr });
   registerTemplatesRoutes(router, routeDeps);
   registerSettingsRoutes(router, routeDeps);
   registerGradingRoutes(router, routeDeps);
@@ -86,6 +90,7 @@ export function createDesktopServer({
       return server.address();
     },
     async close() {
+      eduOcr.close();
       await new Promise((resolve) => server.close(resolve));
     },
   };

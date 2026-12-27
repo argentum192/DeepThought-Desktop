@@ -81,7 +81,7 @@ if (process.env.FIXTURE_SERVER_MODE === 'crash') process.exit(7);
 const server = http.createServer((req, res) => {
   if (req.url === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, app: 'gemini-paper-grader-desktop', version: '2.1.0', platform: 'win32' }));
+    res.end(JSON.stringify({ ok: true, app: 'gemini-paper-grader-desktop', version: ${JSON.stringify(DESKTOP_VERSION)}, platform: 'win32' }));
     return;
   }
   res.writeHead(404);

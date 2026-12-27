@@ -1,5 +1,6 @@
 import { verdict } from "../daily-rules.js";
 import { createMaskPdf, validateMaskLayout } from "../print-mask.js";
+import { applyRegistration, isPoint } from "./registration.js";
 
 export const DAILY_CSV_FILENAME = "逐空成绩.csv";
 const SIDE_NAMES = Object.freeze({ front: "正面", back: "背面" });
@@ -57,15 +58,7 @@ export function requireDailyPairing(pages, records, confirmed) {
   if (review.blocked) throw new Error(review.summary + "，请先在逐空批阅中核对配对。");
 }
 
-export function isValidNormalizedPoint(point) {
-  return (
-    Array.isArray(point) &&
-    point.length === 2 &&
-    point.every(
-      (v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1,
-    )
-  );
-}
+export { isPoint as isValidNormalizedPoint };
 
 function hasValidCoordPair(b) {
   return (
@@ -84,7 +77,12 @@ function hasValidCoordPair(b) {
  * Apply fixed preset positions only to blanks the teacher has not manually moved.
  * Only own properties with valid [0,1] coordinates are applied; missing rules never shift.
  */
-export function positionBlanks(blanks, sidePositions) {
+export function positionBlanks(blanks, sidePositions, { baseline = false } = {}) {
+  const fixed = presetBlanks(blanks, sidePositions);
+  return applyRegistration(fixed, blanks?.[0]?.pageRegistration, baseline);
+}
+
+function presetBlanks(blanks, sidePositions) {
   if (
     !sidePositions ||
     typeof sidePositions !== "object" ||
@@ -96,7 +94,7 @@ export function positionBlanks(blanks, sidePositions) {
   return blanks.map((b) => {
     if (b.moved || !Object.hasOwn(sidePositions, b.id)) return b;
     const point = sidePositions[b.id];
-    if (!isValidNormalizedPoint(point)) return b;
+    if (!isPoint(point)) return b;
     return { ...b, x: point[0], y: point[1] };
   });
 }

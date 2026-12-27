@@ -82,8 +82,10 @@ test('D-STEP3 view strings: conflict format with 0 candidate, separate confidenc
     id: '4', max: 1, score: null, transcription: 'C', reason: '可见 C',
     audit: { route: 'human', reasonCode: 'conflict', candidateScore: 0, confidence: 0.61, reviewScore: 1, reviewModel: 'gemini-4-hydrogen' },
   };
-  assert.equal(blankAuditText(conflict), '快判候选 0 分 · 61%　复核 1 分　请确认');
+  assert.equal(blankAuditText(conflict), '快判建议给 0 分（把握 61%），复核给 1 分，请确认');
   assert.equal(scoreSourceLabel(conflict), '待人工核分');
+  const uncertain = { audit: { reasonCode: 'low_confidence', confidence: 0.72, threshold: 0.98, candidateScore: 0 } };
+  assert.match(blankAuditText(uncertain), /0 分.*72%.*98%.*请确认/);
   // Only moving position must NOT mark teacher confirmed score
   const movedOnly = { ...conflict, manual: true, moved: true, scoreEdited: undefined };
   assert.equal(scoreSourceLabel(movedOnly), '待人工核分');

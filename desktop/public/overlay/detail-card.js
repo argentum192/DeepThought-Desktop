@@ -18,7 +18,11 @@ import {
   hasDetailedTextReason,
 } from './format.js';
 
-export function buildPendingBodyHtml(item) {
+export function buildPendingBodyHtml(item, singleModel = false) {
+  if (singleModel) {
+    const text = item.state === 'grading' ? '主评正在看这道题…' : '等待批阅…';
+    return `<p class="qd-muted-note">${text}</p>`;
+  }
   const stages = [
     { id: 'decision', label: '1. 快判' },
     { id: 'review', label: '2. 独立复核' },
@@ -107,8 +111,7 @@ export function buildDetailedBodyHtml(
   openDetails = new Set(),
 ) {
   const r = item.result;
-  const isSingleModel =
-    r?.executionStrategy === 'single-model' || r?.route === 'single_model';
+  const isSingleModel = isSingleModelResult(r);
   const sections = [];
 
   const flags = collectQualityFlags(r);
@@ -141,7 +144,7 @@ export function buildDetailedBodyHtml(
       <div class="qd-section">
         <div class="qd-sec-head">
           <span class="qd-sec-title">判分依据</span>
-          ${showFastPassNudge ? `<button type="button" class="link-btn" data-action="deep-review">调用复核生成文字详解 →</button>` : ''}
+          ${showFastPassNudge ? `<button type="button" class="link-btn" data-action="deep-review">请复核模型说明给分理由 →</button>` : ''}
         </div>
         <p class="qd-reason-text">${escapeHtml(primaryReason || '暂无判分说明')}</p>
       </div>
@@ -251,7 +254,7 @@ export function buildDetailedBodyHtml(
         kindLabel: '自评',
         error: r.reviewError,
         skippedText:
-          r.route === 'decision' ? '未触发（快判达标跳过）' : '未触发',
+          r.route === 'decision' ? '快判已通过，无需复核' : '未进行复核',
       }),
       buildStageRowHtml({
         stageName: '三轮终审',
@@ -259,7 +262,7 @@ export function buildDetailedBodyHtml(
         data: r.carbon,
         kindLabel: '自评',
         error: r.carbonError,
-        skippedText: '未触发',
+        skippedText: '未进行终审',
       }),
     ].join('');
 
@@ -267,7 +270,7 @@ export function buildDetailedBodyHtml(
     const probHtml = probs.length
       ? `
           <div class="qd-prob-box">
-            <div class="qd-prob-title">快判分档概率分布</div>
+            <div class="qd-prob-title">快判对各个分数的把握</div>
             <div class="qd-prob-bars">
               ${probs
                 .map((p) => {
@@ -340,7 +343,7 @@ export function buildDetailedBodyHtml(
     sections.push(`
         <div class="qd-section">
           <div class="qd-sec-head">
-            <span class="qd-sec-title">模型评分轨迹</span>
+            <span class="qd-sec-title">各轮给分记录</span>
           </div>
           <div class="qd-stage-list">${stageRowsHtml}</div>
           ${probHtml}
@@ -476,7 +479,7 @@ export function buildQuestionCard(item, ctx, doc = globalThis.document) {
 
   let bodyHtml = '';
   if (item.state !== 'done' && !isManual) {
-    bodyHtml = buildPendingBodyHtml(item);
+    bodyHtml = buildPendingBodyHtml(item, ctx.singleModel);
   } else if (ctx.compact) {
     bodyHtml = buildCompactBodyHtml(item, breakdown);
   } else {
@@ -587,7 +590,7 @@ export function renderPopoverCard(
     const conf = Number.isFinite(r.decision.confidence)
       ? formatPercent(r.decision.confidence, 1)
       : '—';
-    stageRows.push(`快判：${formatScore(r.decision.score)} 分（${conf}）`);
+    stageRows.push(`${isSingleModelResult(r) ? '主评' : '快判'} ${formatScore(r.decision.score)} 分（${conf}）`);
   }
   if (r?.review) {
     stageRows.push(

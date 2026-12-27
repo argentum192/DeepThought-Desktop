@@ -45,6 +45,7 @@ export function createGradingPipeline(deps) {
       completeEvent: out.ok ? out.completeEvent : null,
       streamError: !out.ok,
       reason: out.reason,
+      status: out.status,
       errorMessage: out.errorMessage || '',
       errorCode: out.errorCode,
     };

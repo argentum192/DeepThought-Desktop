@@ -2,6 +2,7 @@
 // All network calls go through injected postJson/getJson; never performs real model calls itself.
 
 import { DEFAULT_AUTO_NEXT_DELAY_SEC } from '../auto-switch.js';
+import { syncPaperPreset } from '../shared/strategy-presets.js';
 import { normalizeRotation } from '../paper-image.js';
 import {
   DEEPSEEK_OFFICIAL_BASE,
@@ -198,7 +199,7 @@ export function createSettingsController({
       const models = Array.isArray(res.models) ? res.models : [];
       view.renderModelDatalist(models);
       view.setProviderLog(
-        `已获取 ${models.length} 个模型，可在输入框中选择视觉模型 ID。`,
+        `已找到 ${models.length} 个模型。请选择能看图的模型。`,
       );
       return { ok: true, models };
     } catch (err) {
@@ -257,7 +258,7 @@ export function createSettingsController({
       render();
       hooks.updateAppStatusBadge?.();
       view.setProviderLog(
-        `已明确固定为单模型（${m}）：每页 / 每题只调用一次主评模型，不启动额外复核或终审。`,
+        `已选用 ${m}。逐空每页批一次，阅卷台每题批一次。需要复核时由你确认。`,
       );
       return { ok: true, model: m };
     } catch (err) {
@@ -270,7 +271,7 @@ export function createSettingsController({
     resetProbe();
     const revision = probeRevision;
     view.setProviderLog(
-      '正在用程序生成的随机短码小图测试（验证鉴权、看图与 JSON 输出；不使用学生试卷，会产生少量 Token 用量）…',
+      '正在用测试图片检查密钥、读图和返回结果。不会发送学生试卷，模型服务可能收取少量费用。',
     );
     try {
       const values = view.readProviderFormValues();
@@ -288,7 +289,7 @@ export function createSettingsController({
         const base = String(
           isDsSelected ? values.active : values.customBase || '',
         ).trim();
-        if (!base) throw new Error('请先填写自定义供应商的 HTTPS 基础地址。');
+        if (!base) throw new Error('请先填写模型服务地址，以 https:// 开头。');
         const isSimple = values.settingsMode === 'simple';
         const singleId = isDsSelected
           ? values.deepSeekModel || values.customSingleModel
@@ -319,7 +320,7 @@ export function createSettingsController({
         view.refreshPreviewFromForm?.(configClient.get());
         view.renderPolicyCapabilities?.(configClient.get());
       }
-      const scope = res.skippedDecisions ? '，未测试 Decisions 快判' : '';
+      const scope = res.skippedDecisions ? '，本次未测试快判模型' : '';
       const temporary = res.ok && !res.config ? '。仅验证本次表单，保存并复测后更新状态。' : '';
       view.setTestStatus?.(
         res.ok
@@ -335,7 +336,7 @@ export function createSettingsController({
     } catch (err) {
       if (probeRevision !== revision) return { ok: false, reason: 'stale' };
       view.setProviderLog(`测试失败：${err.message}`);
-      view.setTestStatus?.('测试请求失败：' + err.message, false);
+      view.setTestStatus?.('测试未完成，' + err.message, false);
       return { ok: false, error: err };
     }
   }
@@ -374,6 +375,10 @@ export function createSettingsController({
   async function savePolicy() {
     try {
       const patch = buildPolicyPatch(view.readPolicyFormValues());
+      const pause = getElement?.('cfgPolicyPause');
+      if (pause && pause.checked !== configClient.get()?.scanner?.autoNextPauseOnUnresolved) {
+        patch.scanner.autoNextPauseOnUnresolved = Boolean(pause.checked);
+      }
       for (const [field, id] of Object.entries({
         mode: 'cfgMode', threshold: 'cfgThreshold', compareAll: 'cfgCompareAll',
         reviewThreshold: 'cfgReviewThreshold',
@@ -504,6 +509,11 @@ export function createSettingsController({
     ]) {
       on(getEl(id), 'input', edited);
       on(getEl(id), 'change', edited);
+    }
+    on(getEl('cfgPolicyPreset'), 'change', () => syncPaperPreset(getEl, getEl('cfgPolicyPreset').value));
+    for (const id of ['cfgMode', 'cfgCompareAll', 'cfgPolicyPause', 'cfgThreshold', 'cfgReviewThreshold', 'cfgPointComparison']) {
+      on(getEl(id), 'input', () => syncPaperPreset(getEl));
+      on(getEl(id), 'change', () => syncPaperPreset(getEl));
     }
     on(getEl('btnSavePolicy'), 'click', () => savePolicy());
     on(getEl('btnSettingsPickFolder'), 'click', () => pickFolder());

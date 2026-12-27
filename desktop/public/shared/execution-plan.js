@@ -11,7 +11,7 @@ export const DEEPSEEK_VISION_OPTIONS = Object.freeze([
   Object.freeze({ id: 'deepseek-flash', label: 'deepseek-flash（支持图片）' }),
 ]);
 export const SINGLE_MODEL_DAILY_NOTICE =
-  '本批使用单模型精细批阅，每页 1 次。切回支持快判的配置后恢复智能模式。';
+  '这批先用「精细」，每页批一次。切回支持快判和复核的模型后恢复「智能」。';
 export const DAILY_MODES = Object.freeze(['detail', 'fast', 'smart']);
 export const STAGE_ORDER = Object.freeze(['decision', 'review', 'carbon']);
 
@@ -298,10 +298,10 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       );
     } else if (failedVisionModels.length) {
       reasonsMissing.push(
-        `模型读图或 JSON 格式测试未通过（${failedVisionModels.map((m) => m.id).join('、')}），请重新测试或更换视觉模型`,
+        `模型未能读图或按要求返回结果（${failedVisionModels.map((m) => m.id).join('、')}），请重新测试或换一个能看图的模型`,
       );
     } else if (hasKey && !profileMissing) {
-      reasonsMissing.push('未找到可用的生成式视觉模型，请在设置中填写模型 ID');
+      reasonsMissing.push('请到「模型连接」填入能看图的模型名称（ID）');
     }
   }
 
@@ -352,7 +352,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
   const allThreeFilled = STAGE_ORDER.every((s) => Boolean(slots[s]));
   if (allThreeFilled && rawDistinctCount === 1 && !explicitSingleModel) {
     plan.legacySameModelNotice =
-      '检测到三个阶段填写了同一模型：本版按单模型处理，不再重复调用快判、复核与终审，调用次数会相应减少。';
+      '三个位置填的是同一个模型，每题只批一次。需要独立复核时，请在复核栏选择另一个能看图的模型。';
   }
 
   const dailyUnavailable = (effectiveFallback = 'detail') => {
@@ -417,7 +417,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
     );
     const smartReason = smartOk
       ? ''
-      : '智能模式的复核模型槽须为生成式视觉模型（不能填入 Decisions）';
+      : '「智能」需要在「模型连接」里另选能看图的复核模型';
     const effectiveMode =
       selectedMode === 'smart' && !smartOk ? 'detail' : selectedMode;
     plan.daily = {
@@ -488,7 +488,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
         : '原生分流（无独立终审）',
       reason: carbonIndependent
         ? ''
-        : '未配置独立终审模型：复核后仍有分歧时交教师确认，不用同一模型重复终审',
+        : '没有独立终审模型。两次给分仍有分歧时，由你确认。',
       compareHint: reviewIndependent
         ? '调用已配置的独立复核模型做双模型对照'
         : '复核模型与快判模型相同或未配置，不提供独立对照',
@@ -511,9 +511,9 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       allowedModes: ['fast'],
       disabledModes: {
         detail:
-          '缺少生成式视觉模型：精细批阅需要转录与自动定位能力，仅开放极速',
+          '「精细」需要能看图的模型。目前可以用「极速」。',
         fast: '',
-        smart: '缺少转录、复核与自动定位能力，不能进行智能复核',
+        smart: '要用「智能」，请先在「模型连接」里选一个能看图的复核模型。',
       },
       perPageDetailCalls: 0,
       perPageDecisionCalls: 1,
@@ -524,10 +524,10 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       thresholdApplicable: true,
       conflictPolicyApplicable: false,
       reason:
-        '当前仅配置原生 Decisions 模型，缺少转录、复核和自动定位能力，仅开放极速。',
+        '目前只能用「极速」。需要读出学生答案或自动标出勾叉位置时，请另选能看图的复核模型。',
       notice:
         selectedMode !== 'fast'
-          ? `仅配置原生 Decisions 模型，本批按极速批阅（缺少转录与自动定位）。${selectedMode === 'smart' ? SINGLE_MODEL_DAILY_NOTICE : ''}`.trim()
+          ? '这批只能用「极速」，不会记录学生原文或自动标出勾叉位置。原来的模式选择会保留。'
           : '',
     };
     plan.paper = {
@@ -542,12 +542,12 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       carbonModel: null,
       label: '仅快判（疑难交人工）',
       reason:
-        '只有原生 Decisions 模型：仅快判可用的题目直接采用，无法判定交人工',
+        '目前只能快判。遇到拿不准的题，留给你确认。',
       compareHint: '缺少独立视觉复核模型，不能使用对照',
     };
     plan.canTrial = true;
     plan.badgeLines = [
-      '逐空批阅　仅开放极速 · 每页 1 次 · 缺少转录、复核和自动定位',
+      '逐空批阅　仅能用极速 · 每页 1 次 · 不记录学生原文，不标勾叉位置',
       '阅卷台　　每题 1 次快判 · 无法判定交教师确认',
     ];
     return plan;
@@ -569,9 +569,9 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       allowedModes: ['detail'],
       disabledModes: {
         detail: '',
-        fast: '当前只有一个生成式视觉模型，极速本批转单模型精细；切回支持快判的配置后恢复',
+        fast: '「极速」需要 Google 的快判模型。本批用「精细」，原设置保留。',
         smart:
-          '当前只有一个生成式视觉模型，智能本批转单模型精细；切回支持快判的配置后恢复',
+          '「智能」需要 Google 快判和独立复核。本批用「精细」，原设置保留。',
       },
       perPageDetailCalls: 1,
       perPageDecisionCalls: 0,
@@ -587,7 +587,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       notice: fellBack
         ? selectedMode === 'smart'
           ? SINGLE_MODEL_DAILY_NOTICE
-          : '本批使用单模型精细批阅，每页 1 次。切回支持快判的配置后恢复原模式。'
+          : '这批先用「精细」，每页批一次。切回支持快判的模型后恢复「极速」。'
         : '',
       singleModelNotice: SINGLE_MODEL_DAILY_NOTICE,
     };
@@ -605,7 +605,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       pendingLabel: '待教师确认',
       scoreSource: '模型自评',
       reason:
-        '只有一个生成式视觉模型：每题主评 1 次，证据不足交教师确认，不做自动终审',
+        '看不清或拿不准的题会留给你确认。需要独立复核时，请另选一个能看图的复核模型。',
       compareHint:
         '需另配复核模型（当前每题只调用 1 次；可改用只看主评的试判）',
       singleTrialHint: '只运行本次主评（每题 1 次），不执行独立复核',
@@ -650,9 +650,9 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       allowedModes: ['detail'],
       disabledModes: {
         detail: '',
-        fast: '缺少原生 Gemini Decisions 模型，极速批阅不可用，本批按精细执行',
+        fast: '「极速」需要 Google 的快判模型。这批先用「精细」。',
         smart:
-          '缺少原生 Gemini Decisions 模型，跨卷智能复核不可用，本批按精细执行',
+          '「智能」需要 Google 快判和独立复核。这批先用「精细」。',
       },
       perPageDetailCalls: 1,
       perPageDecisionCalls: 0,
@@ -663,9 +663,9 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
       thresholdApplicable: false,
       conflictPolicyApplicable: false,
       reason:
-        '多生成式视觉模型缺少原生 Decisions，首版逐空仍用精细并采用指定视觉主模型。',
+        '逐空批阅使用主评模型，每页批一次。',
       notice: fellBack
-        ? `缺少原生 Gemini Decisions，本批使用精细批阅（主评模型 ${primary.id}，每页 1 次）。切回支持快判的配置后恢复原模式。`
+        ? `本批暂用「精细」，由 ${primary.id} 每页批一次。切回支持快判的模型后恢复原模式。`
         : '',
       thresholdNote: '精细批阅不套用快判概率阈值',
     };
@@ -690,7 +690,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
           : '单模型判分',
       reason: tertiary
         ? ''
-        : '未配置第三个独立终审模型：两模型分歧不重复调用已有模型终审，直接交教师确认',
+        : '没有独立终审模型。两次给分不同时，由你确认。',
       compareHint: secondary
         ? '对照使用与主评不同的复核模型'
         : '需另配复核模型',

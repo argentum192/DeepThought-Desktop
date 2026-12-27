@@ -4,6 +4,7 @@ import { hasModelFailure } from '../../../public/shared/scores.js';
 import { classifyPaperSideWithModel } from '../../side-classifier.mjs';
 import { readJsonBody, sendJson } from '../io.mjs';
 import { checkGradingPolicy } from '../../../public/shared/grading-policy.js';
+import { normalizeConcurrency } from '../../../public/shared/concurrency.js';
 
 function paperError(outcome, onlyUngraded) {
   switch (outcome.reason) {
@@ -96,6 +97,18 @@ export function registerGradingRoutes(
     };
 
     const onlyUngraded = body.onlyUngraded === true;
+    // A rate-limited batch can lower its own per-page parallelism without
+    // changing the grading policy snapshot or the service-wide ceiling.
+    const batchConfig = onlyUngraded && body.pageConcurrency != null ? {
+      ...config,
+      grading: {
+        ...config.grading,
+        concurrency: Math.min(
+          normalizeConcurrency(config.grading?.concurrency),
+          normalizeConcurrency(body.pageConcurrency),
+        ),
+      },
+    } : config;
     const outcome = await gradePaperUseCase({
       items,
       onlyUngraded,
@@ -113,7 +126,7 @@ export function registerGradingRoutes(
         templateName: body.templateName,
         folderKey: body.folderKey,
       },
-      config,
+      config: batchConfig,
       signal: controller.signal,
       onProgress: (ev) => writeLine(ev),
       fetcher: effectiveFetcher,

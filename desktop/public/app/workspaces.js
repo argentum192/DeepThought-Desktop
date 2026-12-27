@@ -26,6 +26,7 @@ export function createWorkspaces(deps) {
       (previous.folderPath !== listing.folderPath ||
         previous.displayPath !== listing.displayPath ||
         listing.missing);
+    if (changed && $("reviewDeskDialog")?.open) $("reviewDeskDialog").close();
     // A different folder can be selected from either workspace. Never leave
     // the old bitmap available for grading when the new folder is empty.
     if (changed && state.activeSourceKind === "folder") {
@@ -65,6 +66,7 @@ export function createWorkspaces(deps) {
     // replace its source directory or model between two pages of the same run.
     for (const id of [
       "btnPickFolder",
+      "btnReviewDesk",
       "btnEmptyPickFolder",
       "btnEmptyOpenPath",
       "emptyFolderPathInput",
@@ -109,6 +111,8 @@ export function createWorkspaces(deps) {
   }
   return {
     bind, acceptListing,
+    getDailyReviewState: () => daily?.getReviewState(),
+    openDailyReviewItem: (...args) => daily.openReviewItem(...args),
     navigate: (...args) => navigation.navigate(...args),
     start: () => navigation.start(),
   };

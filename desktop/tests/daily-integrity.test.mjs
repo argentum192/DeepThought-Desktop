@@ -21,6 +21,7 @@ import {
   dailyPairingReview,
 } from '../public/daily/output.js';
 import { dailyScanPages } from '../public/scan-order.js';
+import { transformPoint } from '../public/daily/registration.js';
 import { buildExecutionPlan } from '../public/shared/execution-plan.js';
 
 const folder = 'D:\\synthetic-pairing';
@@ -284,10 +285,13 @@ test('待核跳过需主动选择，校准偏移使背面超出纸边时整批�
   field.value = '';
   await field.onchange();
   assert.match($('dailyMaskState').textContent, /待核分/);
+  assert.equal($('maskNextStep').hidden, false);
+  assert.match($('maskNextStep').textContent, /集中复核.*跳过/);
   assert.equal($('print').disabled, true);
   $('allowPending').checked = true;
   await dispatch('allowPending', 'change');
   assert.match($('dailyMaskState').textContent, /将跳过 1 空/);
+  assert.equal($('maskNextStep').hidden, true);
   assert.equal($('print').disabled, false);
   assert.equal($('dailySettled').textContent, '已定分 3 / 4 页');
   $('width').value = '100';
@@ -300,6 +304,236 @@ test('待核跳过需主动选择，校准偏移使背面超出纸边时整批�
   $('maskSide').value = 'front';
   await dispatch('maskSide', 'change');
   assert.equal($('print').disabled, false);
+});
+
+test('集中复核定位会核对最新存储、切页、展开依据和聚焦空号，拒绝旧范围', async (t) => {
+  const { $, app, dispatch, requests, repo, key, sync } = await openDaily(t);
+  await dispatch('batch');
+  const page = files[0].name;
+  const before = app.daily.getReviewState();
+  const requestCount = requests.length;
+  assert.equal(before.records.get(page)[0].score, 1);
+  let closed = false,
+    focus;
+  t.mock.method(FakeElement.prototype, 'focus', function () {
+    assert.equal(closed, true);
+    focus = this;
+  });
+  await app.daily.openReviewItem(page, 'Q1', before.revision, () => {
+    closed = true;
+  });
+  assert.equal($('pages').value, '0');
+  assert.equal(focus, collectInputs($('results'))[0]);
+  assert.equal($('results').children[0].children[1].open, true);
+  const original = await repo.loadRecord(key);
+  await repo.saveRecord(key, [{ ...original[0], score: 0 }]);
+  await assert.rejects(
+    app.daily.openReviewItem(page, 'Q1', before.revision),
+    /变化/,
+  );
+  assert.equal(app.daily.getReviewState().records.get(page)[0].score, 0);
+  await sync(files.slice(0, 2));
+  await assert.rejects(
+    app.daily.openReviewItem(page, 'Q1', before.revision),
+    /变化/,
+  );
+  assert.equal(requests.length, requestCount);
+});
+
+test('逐空双点定位只预览本页，点击保存后重开保留，手调空、背面、原预设不受影响', async (t) => {
+  const rules = [rule, 'Q2 | 5 | B', 'Q3 | 5 | C'].join('\n');
+  const preset = { Q1: [0.2, 0.25], Q2: [0.75, 0.8], Q3: [0.3, 0.4] };
+  const { $, dispatch, sync, downloads, app, repo, requests } = await openDaily(
+    t,
+    {
+      overrides: {
+        front: rules,
+        back: rules,
+        frontX: 2,
+        frontY: -1,
+        positions: { front: preset },
+      },
+    },
+  );
+  const pair = files.slice(0, 2);
+  const pages = dailyScanPages(pair, 'front');
+  const key = (i) => buildPageKey(folder, pages[i], rules);
+  const blank = {
+    max: 5,
+    score: 3,
+    x: null,
+    y: null,
+    reason: 'test',
+    answer: 'A',
+  };
+  const rows = [
+    {
+      ...blank,
+      id: 'Q1',
+      pairing: pages[0].pairing,
+      score: 0,
+      scoreEdited: true,
+    },
+    { ...blank, id: 'Q2' },
+    { ...blank, id: 'Q3', moved: true, x: 0.43, y: 0.55 },
+  ];
+  await repo.saveRecord(key(0), rows);
+  const back = [
+    { ...blank, id: 'Q1', x: 0.5, y: 0.5, pairing: pages[1].pairing },
+  ];
+  await repo.saveRecord(key(1), back);
+  await sync(pair);
+  const fit = { dx: 3, dy: -4, angle: 1.5, width: 210, height: 297 };
+  $('scan').naturalWidth = 800;
+  await dispatch('markMode');
+  assert.equal($('registrationFirst').value, 'Q1');
+  assert.equal($('registrationSecond').value, 'Q2');
+  const click = ([x, y]) =>
+    $('sheet').onclick({ clientX: x * 800, clientY: y * 600 });
+  await dispatch('pickRegistration');
+  click(transformPoint(preset.Q1, fit));
+  assert.match($('registrationStatus').textContent, /Q2/);
+  click(transformPoint(preset.Q2, fit));
+  assert.equal($('registrationAngle').valueAsNumber, 1.5);
+  assert.equal($('registrationX').valueAsNumber, 3);
+  assert.equal($('registrationY').valueAsNumber, -4);
+  assert.match($('registrationStatus').textContent, /预览未保存/);
+  assert.equal($('print').disabled, true);
+  assert.deepEqual(await repo.loadRecord(key(0)), rows);
+  const first = transformPoint(preset.Q1, fit);
+  const mark = () => $('markers').children.find((item) => item.title === 'Q1');
+  assert.ok(
+    Math.abs(parseFloat(mark().style.left) / 100 - first[0] - 2 / 210) < 1e-8,
+  );
+  assert.ok(
+    Math.abs(parseFloat(mark().style.top) / 100 - first[1] + 1 / 297) < 1e-8,
+  );
+  await dispatch('registrationProof');
+  const pdf = await downloads.at(-1).blob.text();
+  const x = ((first[0] * 210 + 2) * 72) / 25.4;
+  const y = (((1 - first[1]) * 297 + 1) * 72) / 25.4;
+  assert.ok(
+    pdf.includes((x - 8.5).toFixed(3) + ' ' + (y + 8.5).toFixed(3) + ' m'),
+  );
+  await dispatch('saveRegistration');
+  assert.equal($('print').disabled, false);
+  const saved = await repo.loadRecord(key(0));
+  assert.equal(saved[0].pageRegistration.angle, 1.5);
+  assert.equal(saved[0].score, 0);
+  assert.deepEqual(saved[0].pairing, rows[0].pairing);
+  assert.deepEqual(saved[2], rows[2]);
+  assert.deepEqual(await repo.loadRecord(key(1)), back);
+  assert.deepEqual(readDailyPrefs(folder).positions.front, preset);
+  await sync(files);
+  await sync(pair);
+  const located = app.daily.getReviewState().records.get(pages[0].name);
+  assert.equal(located[0].x, first[0]);
+  assert.deepEqual(located[2], rows[2]);
+  await dispatch('previewRegistration');
+  await dispatch('saveRegistration');
+  assert.deepEqual(await repo.loadRecord(key(0)), saved, '重复保存不重复叠加');
+  await dispatch('resetRegistration');
+  assert.deepEqual(await repo.loadRecord(key(0)), saved, '取消确认不重置');
+  globalThis.confirm = () => true;
+  await dispatch('resetRegistration');
+  assert.deepEqual(await repo.loadRecord(key(0)), rows);
+  assert.deepEqual(requests, []);
+});
+
+test('图像匹配仅为同面其他页生成建议，取消不写入，切页后迟到的匹配不得生效', async (t) => {
+  const { $, dispatch, repo, requests, app } = await openDaily(t);
+  await dispatch('batch');
+  const move = async (i) => {
+    $('pages').value = String(i);
+    await dispatch('pages', 'change');
+  };
+  await move(0);
+  await dispatch('markMode');
+  globalThis.confirm = () => true;
+  await dispatch('reusePositions');
+  assert.equal($('matchRegistration').disabled, true);
+  await move(1);
+  assert.equal($('matchRegistration').disabled, true);
+  await move(2);
+  assert.equal($('matchRegistration').disabled, false);
+  const key = buildPageKey(folder, app.daily.getReviewState().pages[2], rule);
+  const prior = await repo.loadRecord(key);
+  const pixels = new Uint8ClampedArray(420 * 594 * 4).fill(255);
+  let seed = 78;
+  for (let i = 0; i < pixels.length; i += 4) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    if (seed % 6 === 0) pixels.fill(0, i, i + 3);
+  }
+  const create = document.createElement;
+  t.mock.method(document, 'createElement', (tag) =>
+    tag === 'canvas'
+      ? {
+          getContext: () => ({
+            fillRect() {},
+            drawImage() {},
+            getImageData: () => ({ data: pixels }),
+          }),
+        }
+      : create(tag),
+  );
+  let gate;
+  t.mock.method(globalThis, 'createImageBitmap', async () => {
+    if (gate) await gate;
+    return { width: 420, height: 594, close() {} };
+  });
+  const calls = requests.length;
+  await dispatch('matchRegistration');
+  await waitForCondition(
+    () => $('registrationStatus').textContent.includes('匹配 30 处'),
+    '本机样卷匹配',
+  );
+  assert.equal($('print').disabled, true);
+  assert.equal($('saveRegistration').disabled, false);
+  await dispatch('cancelRegistration');
+  assert.deepEqual(await repo.loadRecord(key), prior);
+  let finish;
+  gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  await dispatch('matchRegistration');
+  await move(3);
+  finish();
+  await nextTurn();
+  assert.equal($('saveRegistration').disabled, true);
+  assert.equal($('print').disabled, false);
+  assert.deepEqual(await repo.loadRecord(key), prior);
+  assert.ok(
+    requests
+      .slice(calls)
+      .every(({ url }) => url.startsWith('/api/folder/image?')),
+  );
+});
+
+test('逐页校准拦截纸边越界，切页丢弃未保存预览，不覆盖其他窗口新分数', async (t) => {
+  const { $, dispatch, repo, key } = await openDaily(t);
+  await dispatch('batch');
+  $('pages').value = '0';
+  await dispatch('pages', 'change');
+  await dispatch('markMode');
+  $('width').value = '100';
+  await dispatch('width', 'change');
+  $('registrationX').value = '49';
+  await dispatch('previewRegistration');
+  assert.match($('registrationStatus').textContent, /标记超出纸边/);
+  assert.equal($('saveRegistration').disabled, true);
+  assert.equal($('registrationProof').disabled, true);
+  await dispatch('next');
+  assert.equal($('registrationX').value, '0');
+  await dispatch('prev');
+  $('registrationX').value = '-2';
+  await dispatch('previewRegistration');
+  const [original] = await repo.loadRecord(key);
+  const latest = [{ ...original, score: 0, scoreEdited: true }];
+  await repo.saveRecord(key, latest);
+  await dispatch('saveRegistration');
+  assert.match($('notice').textContent, /其他窗口更新/);
+  assert.deepEqual(await repo.loadRecord(key), latest);
+  assert.match($('score').textContent, /本页 0/);
 });
 
 test('旧逐空记录仍可查看人工零分，双面未经验证时提示并等待核对', async (t) => {

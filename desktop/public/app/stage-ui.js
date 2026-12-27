@@ -274,7 +274,10 @@ export function createStageUi(deps) {
       getCached: getCachedEntryForQueueItem,
       getScanMeta: sequenceMeta,
     });
+    deps.paperInk?.sync(queue);
 
+    const desk = $("btnReviewDesk");
+    if (desk) desk.disabled = !model.gradedCount || state.gradingBusy;
     const pending = $("btnNextPending");
     if (pending) {
       pending.hidden = !model.pendingCount;

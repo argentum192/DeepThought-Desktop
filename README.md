@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest"><strong>下载 Windows x64 便携版</strong></a>
-  · 源码版本 v2.4.2
+  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/tag/v3.0.0-rc.1"><strong>3.0.0 RC1 候选版</strong></a>
+  · <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest">下载稳定版</a>
   · <a href="docs/guide.md">使用指南</a>
   · <a href="desktop/windows/UPGRADE.md">升级与备份</a>
   · <a href="CHANGELOG.md">更新日志</a>
@@ -20,6 +20,17 @@
 ![阅卷台筛选扣分和待核题。左侧是试卷队列，中间显示卷面得分，右侧对照 AI 原判和教师改分。](docs/images/grading-review.png)
 
 *图中使用合成数学卷和模拟评分。第 2 题只写出了一个根，教师将 AI 建议的 3 分改为 2 分，整卷得分随之变为 8/9。*
+
+## 下载 3.0.0 RC1
+
+两款都是 Windows x64 便携版，选一款完整解压即可。正式批阅前，建议先备份成绩、用一份样卷试批。
+
+| 下载 | 适合谁 |
+| --- | --- |
+| [标准版 · 不含权重](https://github.com/argentum192/DeepThought-Desktop/releases/download/v3.0.0-rc.1/PaperGrader-win-x64-3.0.0-rc.1.zip) | 需要整卷或逐空批阅、导出成绩、原卷套印，暂时用不到本地笔迹复核 |
+| [EduOCR 版 · 含中文权重](https://github.com/argentum192/DeepThought-Desktop/releases/download/v3.0.0-rc.1/PaperGrader-win-x64-3.0.0-rc.1-EduOCR.zip) | 还想用本机识别中文填空，找出值得回看原卷的地方。已带运行环境，无需另装 Python 或下载权重 |
+
+两个版本批阅试卷都需要配置评分模型。**EduOCR 只辅助核对笔迹，默认关闭，不会自动改分。** 已在用稳定版的老师可继续从[稳定版发布页](https://github.com/argentum192/DeepThought-Desktop/releases/latest)下载。
 
 ## 先选一种批阅方式
 
@@ -32,7 +43,7 @@
 
 ## 第一次使用
 
-1. **解压并启动。** 将便携包完整解压到可写目录，双击 `PaperGrader.exe`。无需安装 Node.js，阅卷窗口会自动打开。[下载 SHA-256 校验文件](https://github.com/argentum192/DeepThought-Desktop/releases/latest/download/SHA256SUMS.txt) · [校验方法](docs/guide.md#启动与校验)
+1. **解压并启动。** 将便携包完整解压到可写目录，双击 `PaperGrader.exe`。无需安装 Node.js，阅卷窗口会自动打开。[下载 RC1 校验文件](https://github.com/argentum192/DeepThought-Desktop/releases/download/v3.0.0-rc.1/SHA256SUMS.txt) · [校验方法](docs/guide.md#启动与校验)
 2. **先看示例。** 在「阅卷台」点「加载示例卷」，即可查看内置的合成化学卷。这一步可以离线完成，无需密钥。
 3. **连接模型。** 打开「设置 → 模型连接」，选择 Google AI Studio、DeepSeek 或自定义 OpenAI 兼容接口，填写密钥并选择支持读图的模型。点「测试模型连接」，通过后点「保存模型配置」。
 4. **试批一题。** 回到「阅卷台」，点「开始阅卷」或按空格键。对照卷面和右侧打分单，试着修改分数，再点「恢复 AI 分」查看原判。
@@ -42,7 +53,9 @@
 
 ## 批完一个班
 
-先试批一页，核对题框或评分表。整卷在「阅卷台」左侧点「并行批阅未评页」，逐空点「连续批阅未评页」。默认并发 3 项，可调为 1～6 项。暂停时会停止派发新页，请等已提交的页面保存完再关闭。详见[整卷连批](docs/guide.md#并行批阅未评页)和[逐空连批](docs/guide.md#连批与跨卷复核)。
+先试批一页，核对题框或评分表。整卷在「阅卷台」左侧点「并行批阅未评页」，逐空点「连续批阅未评页」。默认同时处理 3 项，可调为 1～6 项。暂停后不再批新页，正在批的页保存完再关闭。详见[整卷连批](docs/guide.md#并行批阅未评页)和[逐空连批](docs/guide.md#连批与跨卷复核)。
+
+整卷可在批次窗口勾选「持续扫描并自动批阅」，边扫描边批阅。开始前可设置[策略和连批预算](docs/guide.md#策略和连批预算)。如果提示请求太多，可在原窗口点「逐页重试失败项」。批完后点「集中复核」，按待核原因筛选并回到原卷定分。
 
 ### 整卷阅卷与成绩统计
 
@@ -50,6 +63,12 @@
 2. 同版试卷可在「试卷模板」框选一次题目，填好分值和评分细则，保存后重复使用。临时批一份卷，也可以选「AI 自动切题（无需模板）」。
 3. 批阅后，在右侧点「扣分/待核」，对照原图逐题确认。点「复核详解」会保留人工分，包括 **0 分**。要改回模型分，点「恢复 AI 分」。
 4. 点「成绩导出」查看汇总。**班级统计只计算已完成的试卷**。全部待核的卷子总分留空，已确认的零分计入统计。
+
+### 中文填空笔迹复核（实验性）
+
+使用 EduOCR 版时，在「阅卷台」左侧或连批窗口勾选「EduOCR 笔迹复核」。逐空批阅有独立开关，位于「批阅设置 → 模式与跨卷复核」。
+
+保存成绩后，程序会在本机自动找到单行中文填空，无需逐空画框。原判满分、笔迹读法有分歧时，点「集中复核 → 笔迹分歧」对照原卷。位置对不准或没有读出学生原文时会跳过，仍可能有误报和漏报。[查看检查范围和操作方法](docs/guide.md#中文填空笔迹复核)
 
 ### 逐空批阅与原卷套印
 
@@ -60,7 +79,7 @@
 1(2) | 1 | mL
 ```
 
-使用 DeepSeek 等非决策式视觉模型时，逐空批阅默认用 **D 自适应分区**。在「批阅设置」里可以改用 **D+ 精简版**，让模型先照录笔迹再判分。两种方案默认低档推理，每页只发一次请求。使用原生 Gemini Decisions 时，仍可按原配置选择精细、极速或智能。
+使用 DeepSeek 时，逐空批阅可选「均衡」直接给分，或「严谨」先读出学生答案再给分。两种方式每页都只批一次。「快速」需要 Google 的 Gemini Decisions 快判模型。打开「批阅设置 → 模式与跨卷复核」可以查看当前能用的选项和原因。
 
 先点「批阅本页」，核对分数和落笔位置，再点「连续批阅未评页」。批完打开「套印」，点「下载本页校准蒙版」。用同尺寸白纸按 **100% 实际大小** 打印，与原卷叠放检查位置，再放入原卷批量打印。详见[双面进纸与校准](docs/guide.md#原卷套印)。
 
@@ -70,6 +89,12 @@
 
 - **整卷成绩、模板和设置**保存在程序目录下的 `desktop\data\`。其中 `config.json` 含明文 API 密钥，请妥善保管备份。
 - **逐空成绩、人工校正和套印偏移**保存在浏览器的 IndexedDB。换电脑前请另行[备份浏览器数据](docs/guide.md#数据与迁移)，仅复制程序目录会遗漏这些记录。
+
+## 致谢
+
+感谢 [BNU-ERC-ITEA 团队的 BNU-Exam-HTR 项目](https://github.com/BNU-ERC-ITEA/BNU-Exam-HTR) 公开 EduOCR 手写文字识别代码和[中文预训练权重](https://github.com/BNU-ERC-ITEA/BNU-Exam-HTR#pretrained-weights)。本项目用 EduOCR 的两路识别结果辅助教师核对试卷上的中文笔迹。
+
+相关研究由 Runrui Li、Lin Zhu 和 Hua Huang 发表于 *IEEE TPAMI*（2026），详见[论文原文](https://doi.org/10.1109/TPAMI.2026.3721731)。上游代码的 [MIT 许可](https://github.com/BNU-ERC-ITEA/BNU-Exam-HTR/blob/main/LICENSE) 随 EduOCR 版保留在 `EduOCR/BNU-Exam-HTR/LICENSE` 中。第三方代码和模型的权利归各自权利人所有。
 
 ## 开发与许可
 

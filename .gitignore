@@ -17,6 +17,10 @@ desktop/data/
 # Build and release outputs (regenerated locally)
 build/
 release/
+/EduOCR/
+*.pth
+__pycache__/
+.venv/
 
 # Editor / agent / OS metadata
 .workbuddy/

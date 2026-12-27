@@ -1253,14 +1253,14 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   );
   assert.match(
     $('singleModelBanner').textContent,
-    /本批使用单模型精细批阅，每页 1 次/,
+    /这批先用「精细」，每页批一次.*恢复「智能」/,
   );
   assert.equal($('singleModelBanner').textContent, SINGLE_MODEL_DAILY_NOTICE);
   assert.equal($('visionStrategy').value, 'adaptive');
   assert.equal($('visionStrategyLabel').hidden, false);
   assert.equal($('decisionModeLabel').hidden, true);
   assert.equal($('decisionConflicts').hidden, true);
-  assert.match($('modeLabel').textContent, /D 自适应/);
+  assert.match($('modeLabel').textContent, /D 分区批阅/);
   assert.equal($('decisionThreshold').disabled, true);
   assert.equal(
     $('decisionThreshold').value,
@@ -1285,7 +1285,7 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   $('tryDecision').dispatch('click');
   await waitForCondition(() => !$('tryPanel').hidden, '试判预览出现', 3000);
   assert.equal(upstreamGradeCalls, 1);
-  assert.match($('trySummary').textContent, /D · 自适应分区/);
+  assert.match($('trySummary').textContent, /D · 分区直接批阅/);
   assert.doesNotMatch(gradingPrompts[0], /禁止用答案纠正或补全/);
   assert.equal(upstreamDecideCalls, 0);
   assert.ok(

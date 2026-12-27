@@ -1,0 +1,165 @@
+.paper-ink {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  padding: 3px;
+}
+.paper-ink .inline-check { gap: 5px; flex-wrap: wrap; }
+.paper-ink .ink-tag { font-size: 11px; padding: 1px 5px; }
+.paper-ink #paperInkEnabled { margin: 0; accent-color: var(--accent); }
+#paperInkStatus, #paperBatchInkStatus {
+  font-size: 12px;
+  line-height: 1.55;
+  color: #415a7e;
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+#paperInkQueue { color: #854509; background: #fffaec; }
+.paper-ink-note {
+  padding: 10px;
+  background: #fff9ec;
+  border: 1px solid #f1dcab;
+  color: #77420f;
+  font-size: 13px;
+  line-height: 1.6;
+  border-radius: 8px;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+.paper-ink-note canvas[hidden] { display: none; }
+.paper-ink-note canvas {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  object-position: left center;
+  margin: 6px 0;
+  background: white;
+  border-radius: 4px;
+}
+.paper-ink-note button { margin-top: 6px; }
+#inkSettings {
+  margin-top: 18px;
+  padding: 15px 16px;
+  background: #f7fafe;
+  border: 1px solid #dbe6f4;
+  border-radius: 12px;
+}
+#inkSettings #inkTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 650;
+  color: var(--ink);
+}
+#inkEnabled {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.ink-tag {
+  padding: 3px 7px;
+  font-size: 12px;
+  color: #31558a;
+  background: #e6eefb;
+  border-radius: 6px;
+}
+#inkSettings :is(#inkHelp, #inkStatus) { margin-bottom: 0; }
+#inkLayoutCount, #inkBlankCount { color: var(--muted); font-size: 12px; }
+#inkStrip {
+  background: #f6f9fe;
+  color: #3c5881;
+  font-size: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #dbe6f4;
+  max-height: 110px;
+  overflow: auto;
+}
+#inkProgress { flex: 1 1 125px; }
+#inkStrip button, .ink-note button { padding: 5px 8px; font-size: 12px; }
+#inkQueue, .ink-note {
+  color: #854509;
+  background: #fffaec;
+  border: 1px solid #f4dca8;
+}
+.ink-note {
+  font-size: 13px;
+  margin-top: 8px;
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.ink-note .row { margin-top: 6px; }
+.ink-note, .ink-readings { line-height: 1.6; overflow-wrap: anywhere; }
+.ink-readings { font-size: 12px; margin: 5px 0 0; }
+.ink-readings > summary, .daily-ui .ink-readings > summary {
+  font-size: 12px;
+  font-weight: 550;
+  color: #754514;
+  cursor: pointer;
+  width: fit-content;
+}
+.ink-readings > summary:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ink-readings > div { margin-top: 4px; }
+.ink-readings > div:last-child { color: #634e33; }
+#cropPreview.ink-preview {
+  width: min(420px, 70vw);
+  height: auto;
+  margin: 0 auto;
+  object-fit: contain;
+}
+#cropDialog #cropTitle { overflow-wrap: anywhere; }
+#inkEditor #inkSave { background: var(--accent); color: white; border-color: var(--accent); }
+#inkEditor {
+  background: white;
+  border: 0;
+  border-radius: 14px;
+  padding: 0;
+  width: min(96vw, 1400px);
+  height: min(92vh, 1050px);
+  max-width: 98vw;
+  max-height: 96vh;
+  color: var(--ink);
+  overflow: hidden;
+}
+#inkEditor[open] { display: flex; flex-direction: column; }
+#inkEditor::backdrop { background: rgba(15, 23, 42, .44); }
+.ink-editor-head {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+#inkSample { max-width: 40vw; }
+.ink-editor-main {
+  display: grid;
+  grid-template-columns: minmax(198px, 22%) minmax(0, 1fr);
+  min-height: 0;
+  flex: 1;
+}
+.ink-editor-main aside { padding: 6px 14px 16px; overflow: auto; }
+#inkBlank { display: block; width: 100%; margin: 6px 0 10px; padding: 4px; }
+#inkBlank option { padding: 6px; }
+#inkBlank option:checked { background: #dceaff; color: #194881; }
+.ink-files { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+#inkViewport { min-width: 0; overflow: auto; background: #e2e8f0; padding: 10px; }
+#inkSheet { position: relative; min-width: 680px; cursor: crosshair; touch-action: none; user-select: none; }
+#inkImage { display: block; width: 100%; height: auto; pointer-events: none; }
+#inkRects { position: absolute; inset: 0; pointer-events: none; }
+.ink-box {
+  position: absolute;
+  border: 2px solid #17846c;
+  background: rgba(25, 165, 129, .12);
+  box-sizing: border-box;
+}
+.ink-box span {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  font: 12px/1.45 system-ui, sans-serif;
+  color: white;
+  padding: 0 4px;
+  border-radius: 4px 4px 0 0;
+  background: #13755f;
+  white-space: nowrap;
+}
+.ink-box.is-current { border-color: #255dbd; background: rgba(40, 100, 210, .15); z-index: 1; }
+.ink-box.is-current span { background: #255dbd; }

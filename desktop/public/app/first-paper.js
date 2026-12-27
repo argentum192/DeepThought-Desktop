@@ -167,13 +167,13 @@ export function createFirstPaper(deps) {
       detect.disabled = waiting || !cards.length || cards.every(c => c.original?.length);
       preview.inert = saving || detecting;
       $('firstPaperHint').textContent = ai
-        ? '仅点下方按钮后才会发送所示样页，模型服务可能收费。核对的题框只用于对应样页，其他页逐页识别。'
-        : '预览不会发送图片。微调应用于本队列同一面的页面，原模板保持不变。扫描方式或模板变化后需重新核对。';
+        ? '点「发送样页给 AI 切题」才会发送图片，可能产生费用。调整的题框只用于这张样页，其他页会分别识别。'
+        : '预览不会发送图片。这里调过的题框会用于本批同一面的试卷，原模板不变。换扫描方式或模板后请重新核对。';
       if (!waiting) {
         const error = validation();
         const missing = cards.length === 1 && ['front', 'back'].includes(mode.value);
         message(error || (missing ? '本次仅核对一面。请确认扫描方式，或切换为单面。' :
-          '请核对面次、题号和题框范围。共 ' + cards.reduce((sum, c) => sum + c.editor.questions.length, 0) + ' 个题框。'));
+          '请核对正反面、题号和题框，确保没有漏掉答案。共 ' + cards.reduce((sum, c) => sum + c.editor.questions.length, 0) + ' 个题框。'));
       }
     }
 

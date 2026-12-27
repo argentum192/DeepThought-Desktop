@@ -1,3 +1,8 @@
+/* Keep save errors and work in progress visible when leaving the grading desk. */
+#viewGrade[hidden] ~ #appFooter #latencySummary,
+#viewGrade[hidden] ~ #appFooter[data-message-view="grade"]:not(:has(.error, .busy)) {
+  display: none;
+}
 .workspace-hint {
   display: none;
   flex-basis: 100%;

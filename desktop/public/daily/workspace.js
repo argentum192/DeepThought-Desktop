@@ -121,6 +121,7 @@ export function createWorkspace({
     canTrial,
     thresholdVisible,
     visionStrategy,
+    inkEnabled = false,
   }) {
     if (page !== lastPage) {
       lastPage = page;
@@ -183,12 +184,13 @@ export function createWorkspace({
     $('dailyUnplaced').hidden = !unplacedBlanks;
     $('dailyUnplaced').textContent =
       '待定位 ' + unplacedPages + ' 页 / ' + unplacedBlanks + ' 空';
+    const pendingLabel = inkEnabled ? '待定分' : '待核';
     $('scoreReview').textContent =
-      total ? '下一处待核 · ' + total + ' 空 →' : '暂无待核';
+      total ? '下一处' + pendingLabel + ' · ' + total + ' 空 →' : '暂无' + pendingLabel;
     $('scoreReview').disabled = busy || total === 0;
     $('dailyReviewHint').hidden = !count;
     $('scoreTools').hidden = trial || !blanks;
-    $('pendingOnly').textContent = '仅看待核 · ' + count;
+    $('pendingOnly').textContent = '仅看' + pendingLabel + ' · ' + count;
     $('pendingOnly').disabled ||= !count;
     $('pendingOnly').setAttribute('aria-pressed', String(pendingOnly));
     $('positionTools').hidden = !marking || trial || !blanks;
@@ -215,6 +217,11 @@ export function createWorkspace({
     openPanel,
     showSettings,
     update,
+    showReviewItem(missingPosition) {
+      pendingOnly = false;
+      marking = missingPosition;
+      cancelPlacement();
+    },
     get marking() {
       return marking;
     },

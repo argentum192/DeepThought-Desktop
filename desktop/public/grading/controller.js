@@ -211,6 +211,7 @@ export function createGradingController(deps = {}) {
     }
     hooks.renderFolderQueue?.();
     hooks.updateAppStatusBadge?.();
+    if (commitOutcome?.committed) hooks.onWholeCommitted?.(run);
     if (viewMatches) {
       overlay.setPaperMeta({ totalMs: completeEvent.summary?.totalMs || null });
       hooks.updateTotalsBar?.();

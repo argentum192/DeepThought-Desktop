@@ -65,6 +65,7 @@ export class ScoreOverlay {
     isSingleModel = () => false,
     onDeepReview = () => {},
     onPreviewCrop = () => {},
+    onDetailsRendered = () => {},
     onSelectChange = () => {},
     session = null,
   }) {
@@ -83,6 +84,7 @@ export class ScoreOverlay {
     this.isSingleModel = isSingleModel;
     this.onDeepReview = onDeepReview;
     this.onPreviewCrop = onPreviewCrop;
+    this.onDetailsRendered = onDetailsRendered;
     this.onSelectChange = onSelectChange;
 
     this.session = session || createGradingSession();
@@ -403,6 +405,7 @@ export class ScoreOverlay {
       this.detailListEl.appendChild(this.buildQuestionCard(item));
     }
 
+    this.onDetailsRendered();
     this.detailListEl.scrollTop = prevScroll;
   }
 

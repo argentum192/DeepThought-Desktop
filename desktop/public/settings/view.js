@@ -15,6 +15,7 @@ import {
 import { providerStatus } from './provider-status.js';
 
 import { showPaddingPercent } from '../app/workbench-controls.js';
+import { syncPaperPreset } from '../shared/strategy-presets.js';
 
 export function createSettingsView({
   getElement,
@@ -106,7 +107,7 @@ export function createSettingsView({
     const provider = providerOverride || cfg?.provider || {};
     const plan = buildExecutionPlan(provider, { selectedDailyMode: 'detail' });
     if (el('cfgCapabilityBox')) el('cfgCapabilityBox').hidden = false;
-    const localKeyTip = '（请在下方填写或导入 .env）';
+    const localKeyTip = '（请填写服务密钥，或导入已保存的 .env 文件）';
     const cleanSummary = (s) =>
       String(s || '').replace(
         '（可在设置中导入 .env 或填写密钥）',
@@ -147,11 +148,11 @@ export function createSettingsView({
       const input = el(id);
       if (input) input.disabled = inactive;
     }
-    setText('cfgReviewThresholdLabel', single ? '主评自评门槛' : '复核自评门槛');
+    setText('cfgReviewThresholdLabel', single ? '主评通过门槛' : '复核通过门槛');
     const policyNote = single
-      ? '单模型每题只主评 1 次。主评自评低于门槛或证据不足时交教师确认。快判、独立复核和自动终审设置暂不生效，原设置保留。'
+      ? '当前只用一个模型，每题批一次。给分把握低于门槛，或答案看不清时，由你确认。灰色选项暂不生效，原设置会保留。'
       : decisionsOnly
-        ? '当前仅可快判。低于快判阈值的题目交教师确认，不执行独立复核或终审。'
+        ? '当前只有快判模型。给分把握低于门槛时，题目会留给你确认。'
         : paper.strategy === 'multi-generative'
           ? `主评 ${paper.primaryModel}，复核 ${paper.reviewModel}，${paper.carbonModel ? '终审 ' + paper.carbonModel : '无独立终审，分歧交教师确认'}。`
           : paper.available && !paper.allowCarbonStage
@@ -259,14 +260,14 @@ export function createSettingsView({
         'cfgDeepSeekBaseNote',
         isOfficialNewBase
           ? `官方地址 ${DEEPSEEK_OFFICIAL_BASE}，无需在末尾添加 /v1。`
-          : `旧版地址 ${valSel} 单独保留，密钥与官方新地址不通用；如需切换，请在上方供应商下拉选择「DeepSeek 官方」。`,
+          : `旧版地址 ${valSel} 单独保存了密钥。要换用新地址，请在上方选「DeepSeek 官方」，再填写密钥。`,
       );
     }
     setText(
       'cfgRoleHint',
       isDeepSeekEntry
-        ? 'deepseek-flash 支持图片；deepseek-v4-pro 等纯文本模型不能用于批阅。只填一个模型时按单模型处理。'
-        : '只填一个模型时按单模型处理；填写多个不同模型时，「复核模型」栏作为视觉主评模型用于逐空精细、切题与制表。',
+        ? '批阅需要能看图的模型，如 deepseek-flash。填同一个模型时，每题只批一次。'
+        : '只用一个模型就能批阅。填写多个模型时，逐空精细批阅、自动切题和生成评分表优先用「复核模型」，请选能看图的模型。',
     );
 
     refreshPreviewFromForm(cfg);
@@ -383,6 +384,8 @@ export function createSettingsView({
     if (el('cfgCompareAll'))
       setChecked('cfgCompareAll', Boolean(cfg.grading.compareAll));
     setVal('cfgCropPadding', cfg.scanner?.cropPadding ?? 0.012);
+    if (el('cfgPolicyPause')) setChecked('cfgPolicyPause', cfg.scanner?.autoNextPauseOnUnresolved !== false);
+    syncPaperPreset(el);
     showPaddingPercent(el);
 
     setVal('cfgFolderPath', cfg.scanner?.folderPath || '');
@@ -432,10 +435,10 @@ export function createSettingsView({
             : src === 'windows-system'
               ? 'Windows 系统代理自动识别'
               : src === 'manual-direct'
-                ? '已手动强制直连'
+                ? '按你的设置直接连接'
                 : src === 'invalid-config'
                   ? '已保存代理地址无效，请修改后保存'
-                  : '未检测到系统代理（直连）';
+                  : '直接连接（未发现系统代理）';
       setText(
         'cfgProxyDetected',
         eff
