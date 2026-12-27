@@ -10,8 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/tag/v3.0.0-rc.1"><strong>3.0.0 RC1 候选版</strong></a>
-  · <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest">下载稳定版</a>
+  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest"><strong>下载 3.0.0 RC1 · Windows x64</strong></a>
   · <a href="docs/guide.md">使用指南</a>
   · <a href="desktop/windows/UPGRADE.md">升级与备份</a>
   · <a href="CHANGELOG.md">更新日志</a>
@@ -23,14 +22,14 @@
 
 ## 下载 3.0.0 RC1
 
-两款都是 Windows x64 便携版，选一款完整解压即可。正式批阅前，建议先备份成绩、用一份样卷试批。
+3.0.0 RC1 是当前默认版本。两款都是 Windows x64 便携版，选一款完整解压即可。正式批阅前，建议先备份成绩，用一份样卷试批。
 
 | 下载 | 适合谁 |
 | --- | --- |
 | [标准版 · 不含权重](https://github.com/argentum192/DeepThought-Desktop/releases/download/v3.0.0-rc.1/PaperGrader-win-x64-3.0.0-rc.1.zip) | 需要整卷或逐空批阅、导出成绩、原卷套印，暂时用不到本地笔迹复核 |
 | [EduOCR 版 · 含中文权重](https://github.com/argentum192/DeepThought-Desktop/releases/download/v3.0.0-rc.1/PaperGrader-win-x64-3.0.0-rc.1-EduOCR.zip) | 还想用本机识别中文填空，找出值得回看原卷的地方。已带运行环境，无需另装 Python 或下载权重 |
 
-两个版本批阅试卷都需要配置评分模型。**EduOCR 只辅助核对笔迹，默认关闭，不会自动改分。** 已在用稳定版的老师可继续从[稳定版发布页](https://github.com/argentum192/DeepThought-Desktop/releases/latest)下载。
+两个版本批阅试卷都需要配置评分模型。**EduOCR 只辅助核对笔迹，默认关闭，不会自动改分。**
 
 ## 先选一种批阅方式
 

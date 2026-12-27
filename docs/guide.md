@@ -6,7 +6,7 @@
 
 ## 启动与校验
 
-从 [3.0.0 RC1 发布页](https://github.com/argentum192/DeepThought-Desktop/releases/tag/v3.0.0-rc.1) 选择一个 Windows x64 便携包。需要中文填空笔迹复核，请选文件名以 `-EduOCR.zip` 结尾的版本。标准版不含权重，下载更小。也可以[继续使用稳定版](https://github.com/argentum192/DeepThought-Desktop/releases/latest)。
+从 [3.0.0 RC1 发布页](https://github.com/argentum192/DeepThought-Desktop/releases/latest) 选择一个 Windows x64 便携包。需要中文填空笔迹复核，请选文件名以 `-EduOCR.zip` 结尾的版本。标准版不含权重，下载更小。
 
 下载同一发布页的 `SHA256SUMS.txt`。在下载目录打开 PowerShell，运行以下命令，按 ZIP 文件名找到对应一行，核对 SHA-256。若不一致，请重新下载并核对后再启动。
 
