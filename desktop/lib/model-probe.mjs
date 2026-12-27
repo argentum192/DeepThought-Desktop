@@ -6,7 +6,6 @@ import { randomInt } from 'node:crypto';
 import zlib from 'node:zlib';
 import {
   DEEPSEEK_DEFAULT_MODEL,
-  DEEPSEEK_OFFICIAL_BASE,
   isDeepSeekOfficialBase,
   modelCheckKey,
 } from '../public/shared/execution-plan.js';
@@ -353,7 +352,7 @@ export async function runVisionModelProbe({
   const effectiveKind =
     providerKind === 'google'
       ? 'google'
-      : isDeepSeekOfficialBase(base || DEEPSEEK_OFFICIAL_BASE)
+      : isDeepSeekOfficialBase(base)
         ? 'deepseek'
         : 'custom';
   if (effectiveKind === 'deepseek' && isDeepSeekTextOnlyModel(modelId)) {
@@ -428,7 +427,7 @@ export async function runVisionModelProbe({
         .join('');
     } else {
       ({ text } = await postChatVisionCompletion({
-        base: base || DEEPSEEK_OFFICIAL_BASE,
+        base,
         model: modelId,
         key: cleanKey,
         fetcher,
@@ -498,11 +497,18 @@ export async function runVisionModelProbe({
       return {
         ok: false,
         category: 'format',
+        inconclusive: true,
         label: '读图或格式校验未通过',
         model: modelId,
         message: '读图或格式校验未通过：请求被取消或超时未完成。',
       };
     }
-    return { ...classifyProbeFailure(err, { key: cleanKey }), model: modelId };
+    const failure = classifyProbeFailure(err, { key: cleanKey });
+    // Transport errors, quotas and authentication say nothing about image support.
+    return {
+      ...failure,
+      ...(failure.category !== 'no_vision' && { inconclusive: true }),
+      model: modelId,
+    };
   }
 }

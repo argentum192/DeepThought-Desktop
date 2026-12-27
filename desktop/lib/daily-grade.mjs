@@ -56,15 +56,10 @@ function layoutFailure(message) {
   });
 }
 
-export function rulesWithScales(rulesText) {
-  const base = parseRules(rulesText);
-  const scaleById = new Map();
-  try {
-    for (const r of parseDecisionRules(rulesText)) scaleById.set(r.id, r.scale);
-  } catch {
-    // Detail mode keeps legacy lenient parsing for malformed optional scale markers.
-  }
-  return base.map((r) => ({ ...r, scale: scaleById.get(r.id) ?? null }));
+export function rulesWithScales(rulesText, { strict = false } = {}) {
+  return parseDecisionRules(rulesText, { allowMalformedGrid: !strict }).map(
+    ({ id, max, answer, scale }) => ({ id, max, answer, scale }),
+  );
 }
 
 export function normalizeDailyResult(
@@ -165,11 +160,12 @@ export async function gradeDailyPage({
   singleModel = false,
   enforceLayout = false,
   localScaleGate = false,
+  strictScales = true,
   visionStrategy,
   executionPlan = buildExecutionPlan(providerConfig, { visionStrategy }),
   onBusinessResult,
 }) {
-  const rules = rulesWithScales(rulesText);
+  const rules = rulesWithScales(rulesText, { strict: strictScales });
   if (!rules.length || rules.length > 150)
     throw new Error('每面请设置 1 至 150 个答题空');
   // Decisions detail and subset reviews keep their original image, prompt and schema.

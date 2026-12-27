@@ -649,6 +649,36 @@ test('D-STEP2 legacy /api/daily/prepare and /api/daily/grade contracts & old err
   assert.equal(calls.length, 2);
 });
 
+test('精细判分发现坏分档先报行号，旧协议兼容时仍严格检查其他空', async (t) => {
+  let calls = 0;
+  const { base } = await startServer(t, {
+    fetcher: async () => {
+      calls++;
+      return geminiText({
+        layout: 'match',
+        blanks: ['Q1', 'Q2', 'Q3'].map((id) => ({ id, score: 1, reason: 'test', transcription: 'A', x: 0, y: 0 })),
+      });
+    },
+  });
+  const payload = {
+    image: PNG_DATA_URL,
+    rulesText: 'Q1 | 2 | 【分档=0,2】A\nQ2 | 2 | 【分档=0，2】B\nQ3 | 2 | 【分档=0,2】C',
+  };
+  const rejected = await postJson(base, '/api/daily/grade', { ...payload, selectedMode: 'detail' });
+  assert.equal(rejected.status, 400);
+  assert.match(rejected.json.error, /第 2 行分档格式有误/);
+  assert.equal(calls, 0);
+  const stale = await postJson(base, '/api/daily/prepare', { expectedConfigVersion: 'previous' });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.code, 'CONFIG_CHANGED');
+  assert.equal(calls, 0);
+  const legacy = await postJson(base, '/api/daily/grade', payload);
+  assert.equal(legacy.status, 200);
+  assert.equal(calls, 1);
+  assert.deepEqual(legacy.json.blanks.map((b) => b.score), [null, 1, null]);
+  assert.equal(legacy.json.blanks[0].offGrid, true);
+});
+
 test('D-STEP2 request body over 45 MiB returns 413 on decide', async (t) => {
   const { base } = await startServer(t, { fetcher: async () => { throw new Error('no upstream'); } });
   const u = new URL(base);

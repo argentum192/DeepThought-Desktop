@@ -37,6 +37,13 @@ export function createRecordWriter({
 } = {}) {
   if (typeof post !== 'function') throw new Error('createRecordWriter requires a post function');
   const pending = new Map(); // key -> { key, folderKey, record, seq }
+  const versions = new Map();
+  const conflicts = new Map();
+
+  function bindSavedVersion(folderKey, fileName, version) {
+    const key = entryKey(folderKey, fileName);
+    if (version && !pending.has(key)) versions.set(key, version);
+  }
   let seqCounter = 0;
   let versionCounter = 0;
   let timerId = null;
@@ -60,6 +67,7 @@ export function createRecordWriter({
   function groupSnapshot() {
     const groups = new Map(); // folderKey -> [{ key, folderKey, record, seq }]
     for (const item of pending.values()) {
+      if (conflicts.has(item.key)) continue; // Never retry stale drafts, including via sendBeacon.
       if (!groups.has(item.folderKey)) groups.set(item.folderKey, []);
       groups.get(item.folderKey).push(item);
     }
@@ -87,13 +95,16 @@ export function createRecordWriter({
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
         const res = await post('/api/folder/records', body);
-        if (isConfirmed(body, res)) return { ok: true };
+        if (isConfirmed(body, res)) return { ok: true, res };
         lastErr = new Error(
           body.records
             ? `批量写入确认数量不符（期望 ${body.records.length}，实收 ${res?.count ?? '无'}）`
             : `写入确认无效或文件名不匹配（${body.record.fileName}）`,
         );
       } catch (err) {
+        if ((err.data?.code || err.code) === 'GRADE_RECORD_CHANGED') {
+          return { ok: false, conflict: true, error: err };
+        }
         lastErr = err;
       }
       if (attempt === 0) await delay(retryDelayMs);
@@ -105,7 +116,7 @@ export function createRecordWriter({
     let round = 0;
     while (true) {
       const groups = groupSnapshot();
-      if (groups.length === 0) return true;
+      if (groups.length === 0) return pending.size === 0;
       round += 1;
       let allOk = true;
 
@@ -114,12 +125,24 @@ export function createRecordWriter({
         // send snapshot records; only identical entry references get removed on confirm.
         const records = group.items.map((it) => it.record);
         const outcome = await sendGroup(group.folderKey, records);
-        if (outcome.ok) {
+        if (outcome.conflict && group.items.length > 1) {
+          // The store rejects a conflicting batch atomically. Isolate that page
+          // so unrelated manual edits in the same folder can still be saved.
+          for (const item of group.items) groups.push({ folderKey: group.folderKey, items: [item] });
+        } else if (outcome.ok) {
           for (const item of group.items) {
-            if (pending.get(item.key) === item) pending.delete(item.key);
+            const next = pending.get(item.key);
+            const version = outcome.res.version || outcome.res.versions?.[item.record.fileName];
+            if (version) versions.set(item.key, version);
+            if (next === item) pending.delete(item.key);
+            else if (version && next && next.record.recordGuard?.version === item.record.recordGuard?.version) {
+              // Edits made during our own successful save build on that new revision.
+              next.record = deepFreezeClone({ ...next.record, recordGuard: { version, confirmManualOverwrite: true } });
+            }
           }
         } else {
           allOk = false;
+          if (outcome.conflict) conflicts.set(group.items[0].key, outcome.error);
           try {
             onError(outcome.error, { folderKey: group.folderKey, records });
           } catch {
@@ -153,9 +176,16 @@ export function createRecordWriter({
   function enqueue(folderKey, record) {
     if (!record || !record.fileName) throw new Error('record.fileName is required');
     const key = entryKey(folderKey, record.fileName);
-    const frozen = deepFreezeClone(record);
+    const version = versions.get(key);
+    const guard = record.recordGuard || pending.get(key)?.record.recordGuard ||
+      (version ? { version, confirmManualOverwrite: true } : null);
+    const frozen = deepFreezeClone(guard ? { ...record, recordGuard: guard } : record);
     pending.set(key, { key, folderKey, record: frozen, seq: ++seqCounter });
     versionCounter += 1;
+    if (conflicts.has(key)) {
+      onError(conflicts.get(key), { folderKey, records: [frozen] });
+      return;
+    }
     scheduleDebounce();
   }
 
@@ -181,6 +211,9 @@ export function createRecordWriter({
 
   return {
     enqueue,
+    bindSavedVersion,
+    savedVersion: (folderKey, fileName) => versions.get(entryKey(folderKey, fileName)),
+    hasConflict: (folderKey, fileName) => conflicts.has(entryKey(folderKey, fileName)),
     flush,
     pendingGroups,
     pendingForFolder,

@@ -64,7 +64,7 @@ export function createDefaultConfig() {
       autoGradeOnOpen: false,
       autoNextAfterGrade: false,
       autoNextDelaySec: DEFAULT_AUTO_NEXT_DELAY_SEC,
-      autoNextPauseOnUnresolved: false,
+      autoNextPauseOnUnresolved: true,
       rotation: 0,
       cropPadding: 0.012,
       autoMatchMode: 'pair',
@@ -81,7 +81,7 @@ export function createDefaultConfig() {
     ui: {
       detailFilter: 'all',
     },
-    activeTemplateId: 'tpl-chemistry-18-sample',
+    activeTemplateId: '',
   };
 }
 
@@ -235,62 +235,68 @@ export function createConfigStore({
       return withFileLock(configFile, () => loadConfigUnlocked());
     },
 
-    async saveConfig(patch) {
-      if (
-        patch?.ui &&
-        typeof patch.ui === 'object' &&
-        patch.ui.detailFilter !== undefined &&
-        !VALID_DETAIL_FILTERS.includes(patch.ui.detailFilter)
-      ) {
-        throw Object.assign(new Error('详细打分单筛选项无效'), {
-          statusCode: 400,
-        });
-      }
-      if (
-        patch?.scanner &&
-        typeof patch.scanner === 'object' &&
-        patch.scanner.sortOrder !== undefined &&
-        !VALID_SORT_ORDERS.includes(patch.scanner.sortOrder)
-      ) {
-        throw Object.assign(new Error('扫描文件排序方式无效'), {
-          statusCode: 400,
-        });
-      }
-      if (
-        patch?.scanner &&
-        typeof patch.scanner === 'object' &&
-        patch.scanner.autoNextDelaySec !== undefined
-      ) {
-        const rawDelay = patch.scanner.autoNextDelaySec;
-        const parsedDelay = Number(rawDelay);
-        if (
-          rawDelay === '' ||
-          rawDelay === null ||
-          !Number.isFinite(parsedDelay) ||
-          parsedDelay < AUTO_NEXT_DELAY_MIN ||
-          parsedDelay > AUTO_NEXT_DELAY_MAX
-        ) {
-          throw Object.assign(
-            new Error(
-              `自动切换等待时间须在 ${AUTO_NEXT_DELAY_MIN} 至 ${AUTO_NEXT_DELAY_MAX} 秒之间`,
-            ),
-            { statusCode: 400 },
-          );
-        }
-      }
-      // Validate and normalize proxy before acquiring lock (throws statusCode 400 on invalid input).
-      let networkPatch;
-      if (patch?.network !== undefined) {
-        if (!patch.network || typeof patch.network !== 'object') {
-          throw Object.assign(new Error('network 配置格式无效'), { statusCode: 400 });
-        }
-        networkPatch = {
-          ...patch.network,
-          proxyUrl: normalizeProxyUrl(patch.network.proxyUrl ?? ''),
-        };
-      }
+    async saveConfig(change) {
       return withFileLock(configFile, async () => {
+        // Compute read-modify-write patches against the latest data under this same lock.
+        // A stale probe may return null to skip writing entirely.
         const current = await loadConfigUnlocked();
+        const patch = typeof change === 'function' ? change(current) : change;
+        if (patch === null) return current;
+        if (
+          patch?.ui &&
+          typeof patch.ui === 'object' &&
+          patch.ui.detailFilter !== undefined &&
+          !VALID_DETAIL_FILTERS.includes(patch.ui.detailFilter)
+        ) {
+          throw Object.assign(new Error('详细打分单筛选项无效'), {
+            statusCode: 400,
+          });
+        }
+        if (
+          patch?.scanner &&
+          typeof patch.scanner === 'object' &&
+          patch.scanner.sortOrder !== undefined &&
+          !VALID_SORT_ORDERS.includes(patch.scanner.sortOrder)
+        ) {
+          throw Object.assign(new Error('扫描文件排序方式无效'), {
+            statusCode: 400,
+          });
+        }
+        if (
+          patch?.scanner &&
+          typeof patch.scanner === 'object' &&
+          patch.scanner.autoNextDelaySec !== undefined
+        ) {
+          const rawDelay = patch.scanner.autoNextDelaySec;
+          const parsedDelay = Number(rawDelay);
+          if (
+            rawDelay === '' ||
+            rawDelay === null ||
+            !Number.isFinite(parsedDelay) ||
+            parsedDelay < AUTO_NEXT_DELAY_MIN ||
+            parsedDelay > AUTO_NEXT_DELAY_MAX
+          ) {
+            throw Object.assign(
+              new Error(
+                `自动切换等待时间须在 ${AUTO_NEXT_DELAY_MIN} 至 ${AUTO_NEXT_DELAY_MAX} 秒之间`,
+              ),
+              { statusCode: 400 },
+            );
+          }
+        }
+        // Validate and normalize proxy before writing.
+        let networkPatch;
+        if (patch?.network !== undefined) {
+          if (!patch.network || typeof patch.network !== 'object') {
+            throw Object.assign(new Error('network 配置格式无效'), {
+              statusCode: 400,
+            });
+          }
+          networkPatch = {
+            ...patch.network,
+            proxyUrl: normalizeProxyUrl(patch.network.proxyUrl ?? ''),
+          };
+        }
         const next = mergeConfig({
           ...current,
           ...patch,
@@ -315,7 +321,12 @@ export function createConfigStore({
             patch?.provider && Object.hasOwn(patch.provider, 'active')
               ? patch.provider.active
               : current.provider.active;
-          if (!isValidActiveProvider(requestedActive, next.provider.customProfiles)) {
+          if (
+            !isValidActiveProvider(
+              requestedActive,
+              next.provider.customProfiles,
+            )
+          ) {
             throw new Error('供应商 active 不是有效的内置或已保存自定义供应商');
           }
           next.provider.active = requestedActive;

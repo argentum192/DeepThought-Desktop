@@ -1,6 +1,7 @@
 // Detail card & fallback popover HTML builders and DOM event wiring.
 // Receives all state and callbacks through `ctx`; every model text field goes through escapeHtml.
 
+import { isSingleModelResult } from '../grading/trial-record.js';
 import {
   escapeHtml,
   formatScore,
@@ -370,8 +371,7 @@ export function buildCardFooterHtml(item, ctx) {
     Number(item.questionDef.maxScore),
     Number(item.questionDef.scoreStep || 1),
   );
-  const isSingleModel =
-    r?.executionStrategy === 'single-model' || r?.route === 'single_model';
+  const isSingleModel = ctx.singleModel || isSingleModelResult(r);
   const canDeepReview =
     !isSingleModel &&
     item.state === 'done' &&
@@ -381,7 +381,7 @@ export function buildCardFooterHtml(item, ctx) {
     !r.carbon;
   const regradeLabel = isSingleModel ? '主评试判' : '重评';
   const regradeTitle = isSingleModel
-    ? ' title="只运行本次主评（每题 1 次），不做独立复核"'
+    ? ' title="先预览，明确采用后才替换当前成绩"'
     : '';
   const isBusy = item.state === 'grading';
 
@@ -570,8 +570,7 @@ export function renderPopoverCard(
     Number(item.questionDef.scoreStep || 1),
   );
   const breakdown = resolvePointBreakdown(item);
-  const isSingleModel =
-    r?.executionStrategy === 'single-model' || r?.route === 'single_model';
+  const isSingleModel = ctx.singleModel || isSingleModelResult(r);
   const canDeepReview =
     !isSingleModel &&
     item.state === 'done' &&

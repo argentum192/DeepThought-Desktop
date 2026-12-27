@@ -1,6 +1,8 @@
 import { createRunSession } from '../grading/run-session.js';
 import { readGradeStream } from '../grading/grade-stream.js';
 import { createCommitCoordinator } from '../grading/commit.js';
+import { saveSingleTrial } from '../grading/trial-record.js';
+import { previewSingleTrial } from '../overlay/single-trial.js';
 
 export function createGradingPipeline(deps) {
   const {
@@ -55,6 +57,9 @@ export function createGradingPipeline(deps) {
         state.activeScanMeta || getScanMetaForFile(state.activeFileName);
       return {
         pageToken: getQueueController().makePageToken(),
+        singleModel: state.config?.executionPlan?.paper?.strategy === 'single-model',
+        canTrial: state.view === 'grade' && state.stageMode === 'graded' &&
+          !state.gradingBusy && !gradingSession.getActiveRun(),
         folderKey: getActiveFolderKey(),
         sourceKind: state.activeSourceKind,
         fileKey: state.activeFileKey,
@@ -91,6 +96,14 @@ export function createGradingPipeline(deps) {
       setResult: (id, result) => scoreOverlay.setResult(id, result),
       updateTotalsBar: () => updateTotalsBar(),
       saveSnapshot: () => saveCurrentGradedSnapshotToCache(),
+      previewSingleTrial,
+      saveSingleTrial: async (args) => {
+        const record = await saveSingleTrial({
+          ...args, rows: gradingSession.getRows(), writer: recordWriter, apiJson,
+        });
+        if (record && args.isCurrent()) state.gradeRecords[record.fileName] = record;
+      },
+      cacheSavedTrial: () => saveCurrentGradedSnapshotToCache({ persist: false, syncMemoryRecord: false }),
       setStatus: (message, kind) => setStatus(message, kind),
       setProgressPill: (text) => {
         $('gradeProgressPill').textContent = text;
@@ -123,6 +136,13 @@ export function createGradingPipeline(deps) {
           reason !== 'aborted' &&
           getQueueController().isPageTokenCurrent(run.pageToken)
         ) {
+          if (run.failureCode === 'GRADE_RECORD_CHANGED') {
+            const prefix = buildCacheKey(run.sourceKind, run.fileName, run.mtimeMs, '');
+            for (const key of state.gradedCache.keys()) {
+              if (key.startsWith(prefix)) state.gradedCache.delete(key);
+            }
+            delete state.gradeRecords[run.fileName];
+          }
           hydrateFolderPersistentState(run.folderKey).catch(() => {});
         }
       },
@@ -185,6 +205,8 @@ export function createGradingPipeline(deps) {
       );
       return res?.records?.[fileName] || null;
     },
+    fetchRegradeSnapshot: (folderKey, fileName) =>
+      apiJson('/api/folder/records?' + new URLSearchParams({ folderKey, fileName })),
     hooks: {
       confirmManualOverwrite: (count) =>
         typeof window?.confirm === 'function'

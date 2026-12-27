@@ -216,7 +216,8 @@ export function registerDailyRoutes(
         fetcher: wrapped,
         signal: controller.signal,
         enforceLayout,
-        localScaleGate: isNewClient,
+        localScaleGate: true,
+        strictScales: Boolean(isNewClient),
       });
       business.resolve(true, 'ok');
       const model = plan.capabilities.primaryVisionModel;

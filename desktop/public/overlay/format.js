@@ -28,11 +28,15 @@ export function formatDuration(ms) {
 }
 
 export function buildScoreOptions(maxScore, step = 1) {
+  if (!Number.isFinite(maxScore) || maxScore <= 0 || maxScore > 50) return [];
+  if (![0.5, 1, 2].includes(step)) step = 1;
   const opts = [];
-  const count = Math.round(maxScore / step);
+  const count = Math.floor(maxScore / step);
   for (let i = 0; i <= count; i++) {
-    opts.push(Math.round(i * step * 10) / 10);
+    opts.push(i * step);
   }
+  // Legacy templates might not divide evenly. Still allow the exact maximum.
+  if (opts.at(-1) !== maxScore) opts.push(maxScore);
   return opts;
 }
 

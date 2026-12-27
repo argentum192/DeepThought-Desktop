@@ -58,6 +58,10 @@ const recordWriter = createRecordWriter({
     apiJson(url, { method: "POST", body: JSON.stringify(body) }),
   onError: (err, info) => {
     if (!info?.folderKey) return;
+    if (err?.data?.code === "GRADE_RECORD_CHANGED") {
+      setStatus(`「${info.records[0].fileName}」已在其他窗口修改，本页改分未保存。请记下改动，刷新页面核对后重新录入。`, "error");
+      return;
+    }
     setStatus(
       `⚠ 评分记录写入磁盘失败（${err?.message || "请稍后重试"}），数据暂存于页面内存，请勿关闭页面。`,
       "error",
@@ -83,6 +87,7 @@ function handleBeforeUnloadBeacon() {
 const gradingSession = createGradingSession();
 const scoreOverlay = new ScoreOverlay({
   session: gradingSession,
+  isSingleModel: () => state.config?.executionPlan?.paper?.strategy === "single-model",
   layerEl: $("scoreOverlayLayer"),
   popoverEl: $("questionPopover"),
   detailPaneEl: $("scoreDetailPane"),
@@ -174,8 +179,10 @@ const sharedDeps = {
   getScanMetaForFile: (...args) => selectors.getScanMetaForFile(...args),
   getTemplatesController: () => templatesWiring.templatesController,
   goNextPaper: (...args) => queueWorkbench.goNextPaper(...args),
-  gradeCurrentPaper: (options = {}) =>
-    gradingController.gradeCurrentPaper(options),
+  get firstPaper() {
+    return queueWorkbench.firstPaper;
+  },
+  gradeCurrentPaper: (options = {}) => queueWorkbench.gradeCurrentPaper(options),
   gradingSession,
   handleBeforeUnloadBeacon,
   hasConfiguredProviderKey: (...args) =>

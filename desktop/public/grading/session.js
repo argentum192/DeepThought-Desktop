@@ -1,7 +1,7 @@
 // Single-writer in-memory grading session for current paper rows, results and manual scores.
 // Pure data module: never calls persistence or UI callbacks by itself; renders are orchestrated by the caller.
 
-import { effectiveScore as sharedEffectiveScore, computeRuntimeTotals } from '../shared/scores.js';
+import { effectiveScore as sharedEffectiveScore, computeRuntimeTotals, isScoreInRange } from '../shared/scores.js';
 
 function toRow(it) {
   return {
@@ -74,7 +74,7 @@ export function createGradingSession() {
 
   function override(id, score) {
     const item = rows.find((x) => x.id === id);
-    if (!item) return false;
+    if (!item || !isScoreInRange(score, item.questionDef.maxScore)) return false;
     item.manualScore = Number.isFinite(score) ? score : null;
     return true;
   }

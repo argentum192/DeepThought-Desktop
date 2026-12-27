@@ -315,8 +315,15 @@ test('[e2e-local] W05 real PaperGrader.exe lifecycle, double-click, port ownersh
     for (let i = 0; i < 40 && !(await isPortFree(4318)); i++) await sleep(100);
   });
 
-  await t.test('full lifecycle: unrelated cwd start, health win32 from bundled runtime, no child PowerShell/curl, double-click reopens window once, tray open/exit, other Node untouched', async () => {
+  await t.test('full lifecycle: delayed instance record, unrelated cwd start, health win32 from bundled runtime, no child PowerShell/curl, double-click reopens window once, tray open/exit, other Node untouched', async () => {
     const sbx = await makePortable('完整生命周期');
+    // The HTTP health endpoint is already live while a slow disk publishes the
+    // record. Delay only this staged copy, on both cold start and restart.
+    const control = path.join(sbx.dir, 'desktop', 'lib', 'instance-control.mjs');
+    const source = await fsp.readFile(control, 'utf8');
+    const publish = 'await fsp.rename(tmpRecord, finalRecord);';
+    assert.ok(source.includes(publish));
+    await fsp.writeFile(control, source.replace(publish, 'await new Promise(r => setTimeout(r, 1200));\n  ' + publish));
     // Unrelated long-running node process to prove exit cleanup never kills other Node programs
     const otherNode = spawn(REAL_NODE, ['-e', 'setInterval(()=>{},10000)'], { windowsHide: true, stdio: 'ignore' });
     const runningHandles = [];
@@ -422,13 +429,14 @@ test('[e2e-local] W05 real PaperGrader.exe lifecycle, double-click, port ownersh
     const sharedLocalApp = path.join(tmpRoot, 'SharedLocalApp-两目录');
     sbxB.env.LOCALAPPDATA = sharedLocalApp;
     const supB = startSupervisor(sbxB);
-    assert.equal(await waitForReady(sbxB.exe, sbxB.env), true, 'B should start');
-
     try {
+      assert.equal(await waitForReady(sbxB.exe, sbxB.env), true, 'B should start');
       const instFiles = await fsp.readdir(path.join(sharedLocalApp, 'GeminiPaperGraderDesktop', 'instances'));
       const recB = JSON.parse(await fsp.readFile(path.join(sharedLocalApp, 'GeminiPaperGraderDesktop', 'instances', instFiles[0]), 'utf8'));
-      const logBBefore = await fsp.readFile(path.join(sharedLocalApp, 'GeminiPaperGraderDesktop', 'Logs', 'launcher.log'), 'utf8');
-      const openBBefore = (logBBefore.match(/OpenWindow:/g) || []).length;
+      // STATUS can succeed just before B logs its first OpenWindow request.
+      for (let i = 0; i < 60 && !(await readLauncherLog(sbxB)).includes('OpenWindow:'); i++) await sleep(50);
+      const openBBefore = ((await readLauncherLog(sbxB)).match(/OpenWindow:/g) || []).length;
+      assert.equal(openBBefore, 1, 'B must have issued its own open request before the baseline');
 
       const sbxA = await makePortable('目录A误连者');
       sbxA.env.LOCALAPPDATA = sharedLocalApp;

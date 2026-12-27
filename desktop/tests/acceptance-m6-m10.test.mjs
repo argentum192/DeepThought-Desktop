@@ -272,6 +272,8 @@ test('M7 导入参考材料、生成细则、切换自定义模型、调整策�
   const settingsView = createSettingsView({ getElement: getEl, doc: { createElement: () => fakeEl() } });
   const settingsCtrl = createSettingsController({ configClient, view: settingsView, getElement: getEl, postJson, getJson });
   getEl('cfgProviderActive').value = '__new_custom__';
+  // The three per-stage inputs are only active when the advanced fold is open.
+  settingsView.setSettingsMode('advanced', configClient.get());
   getEl('cfgCustomName').value = '本地模拟视觉';
   getEl('cfgCustomBase').value = 'https://mock-custom.invalid/v1';
   getEl('cfgCustomDecision').value = 'mock-vis-1';

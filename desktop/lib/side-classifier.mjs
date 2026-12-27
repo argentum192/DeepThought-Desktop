@@ -15,7 +15,7 @@ import {
   postChatVisionCompletion,
   validateProfile,
 } from '../engine/adapters/models/chat-compatible.js';
-import { buildExecutionPlan } from '../public/shared/execution-plan.js';
+import { requireVisionModel } from './vision-json.mjs';
 import { normalizePageSide } from './score-export.mjs';
 
 function parseDataUrl(dataUrl) {
@@ -179,8 +179,7 @@ export async function classifyPaperSideWithModel({
     const validated = validateProfile(profile);
     const apiKey = providerConfig?.customKeys?.[validated.base]?.trim() || '';
     if (!apiKey) throw new Error(`请先填写 ${validated.name} 的 API Key`);
-    const plan = buildExecutionPlan(providerConfig);
-    modelId = plan.capabilities.primaryVisionModel || validated.models.decision;
+    modelId = requireVisionModel(providerConfig);
     const allowedKeys = [...choiceMap.keys(), 'unknown'];
     const { text } = await postChatVisionCompletion({
       base: validated.base,

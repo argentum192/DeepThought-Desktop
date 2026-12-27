@@ -9,7 +9,7 @@ import { pendingCount, isQueued } from './daily/cross-review.js';
 import { setupUsage } from './daily/usage.js';
 import { planConflicts } from './daily/conflicts.js';
 import { buildReviewLog } from './daily/review-log.js';
-import { createWorkspace, needsTeacher } from './daily/workspace.js';
+import { createWorkspace, dailyProgress, needsTeacher } from './daily/workspace.js';
 import { parseRules, verdict, markKind } from './daily-rules.js';
 import { accuracyPreview, maskPreview } from './print-mask.js';
 import { createDailyRequest } from './shared/http.js';
@@ -25,6 +25,7 @@ import {
 import {
   runDailyGrade,
   checkDailyService,
+  assertTargetRules,
   applyFixedPositions,
   validatePageBlanksResponse,
   DAILY_SIDE_NAMES,
@@ -35,9 +36,12 @@ import {
   canBuildCurrentPageMask,
   canReusePositionsForPage,
   buildPresetFromBlanks,
+  dailyPairingReview,
+  requireDailyPairing,
   buildDailyCsvText,
   defaultMaskOrder,
   maskReadiness,
+  maskLayoutError,
   planMaskBatch,
   buildDailyMaskPdfBytes,
   buildDailyMaskFilename,
@@ -82,6 +86,8 @@ export function createDailyController({
 }) {
   const listeners = new AbortController();
   const dimensions = ['width', 'height', 'frontX', 'frontY', 'backX', 'backY'];
+  const maskDimensions = () =>
+    Object.fromEntries(dimensions.map((id) => [id, $(id).valueAsNumber]));
   const sideName = { front: '正面', back: '背面' };
   const activeSides = () => scanSides($('first').value, $('batchSide').value);
   let savedScanMode = 'front';
@@ -94,6 +100,10 @@ export function createDailyController({
     stop = false,
     placing = '';
   let records = new Map();
+  let reviewCursor;
+  const reviewFields = new Map();
+  let confirmedPairing = '';
+  const pairingReview = () => dailyPairingReview(pages, records, confirmedPairing);
   let positions = {};
   let providerInfo = null;
   let trialPreview = null;
@@ -132,7 +142,7 @@ export function createDailyController({
   }
 
   const conflictPolicy = () =>
-    $('conflictPolicy').value === 'human' ? 'human' : 'review';
+    $('conflictPolicy').value === 'review' ? 'review' : 'human';
   const conflictPlan = () =>
     planConflicts(pages, records, (side) => $(side).value, pageKey);
   function currentDecisionPrefs() {
@@ -168,7 +178,8 @@ export function createDailyController({
       pages.length > 0 &&
       records.size === pages.length &&
       pendingCount(records) === 0 &&
-      scorePendingTotal(records) === 0
+      scorePendingTotal(records) === 0 &&
+      !pairingReview().blocked
     );
   }
 
@@ -266,6 +277,7 @@ export function createDailyController({
     );
   }
   async function reloadResults() {
+    confirmedPairing = '';
     $('allowPending').checked = false;
     const folderSnapshot = folder;
     const rulesSnapshot = { front: $('front').value, back: $('back').value };
@@ -295,7 +307,7 @@ export function createDailyController({
     const prefs = readDailyPrefs(folder);
     crops.restore(prefs.cropTemplates);
     $('conflictPolicy').value =
-      prefs.conflictPolicy === 'human' ? 'human' : 'review';
+      prefs.conflictPolicy === 'review' ? 'review' : 'human';
     positions =
       prefs.positions && typeof prefs.positions === 'object'
         ? prefs.positions
@@ -454,6 +466,9 @@ export function createDailyController({
   function renderBlanks(p, blanks) {
     const list = $('results'),
       markers = $('markers');
+    if (reviewCursor?.page !== p) reviewCursor = null;
+    reviewFields.clear();
+    $('scan').onload = null;
     list.replaceChildren();
     markers.replaceChildren();
     $('sheet').style.cursor = placing ? 'crosshair' : '';
@@ -491,16 +506,35 @@ export function createDailyController({
       input.placeholder = '待核';
       input.value = b.score ?? '';
       input.disabled = busy;
-      input.onchange = () =>
-        locked(async () => {
+      const saveScore = async (advance) => {
+        if (busy || pages[index] !== p) return;
+        try {
           const score = input.value === '' ? null : Number(input.value);
           if (
-            score !== null &&
-            (!Number.isFinite(score) || score < 0 || score > b.max)
-          )
+            input.validity?.badInput ||
+            (score !== null && (!Number.isFinite(score) || score < 0 || score > b.max))
+          ) {
+            if (!advance) input.value = b.score ?? '';
             throw new Error('分数超出范围');
-          await changeBlank(b.id, { score });
-        }).catch((e) => notice(e.message, true));
+          }
+          await locked(() => changeBlank(b.id, { score }));
+          if (advance && pages[index] === p) jumpToReview();
+        } catch (e) {
+          notice(e.message, true);
+        }
+      };
+      input.onchange = () => saveScore(false);
+      if (needsTeacher(b)) {
+        reviewFields.set(b.id, { input, row, blank: b });
+        input.title = '按 Enter 保存并跳到下一处待核';
+        input.onfocus = () => { reviewCursor = { page: p, id: b.id }; };
+        input.onkeydown = (event) => {
+          if (event.key !== 'Enter' || event.isComposing || input.value === '') return;
+          event.preventDefault();
+          reviewCursor = { page: p, id: b.id };
+          return saveScore(true);
+        };
+      }
       label.append(input, document.createTextNode(' / ' + b.max));
       const move = el('button', b.x === null ? '设置位置' : '调整位置');
       move.disabled = busy;
@@ -660,7 +694,7 @@ export function createDailyController({
       allowPending: $('allowPending').checked === true,
     };
   }
-  function renderMaskSettings(sides) {
+  function renderMaskSettings(sides, pairing = pairingReview()) {
     const sideControl = $('maskSide');
     if (sides.length === 1) sideControl.value = sides[0];
     else if (sideControl.disabled) sideControl.value = 'both';
@@ -678,11 +712,31 @@ export function createDailyController({
       missing: ungraded,
     } = maskReadiness(selected, records, positions, allow);
     const label = maskSide === 'both' ? '整批' : sideName[maskSide];
+    const maskState = $('dailyMaskState');
+    const layoutError = pairing.blocked || error || remaining
+      ? ''
+      : maskLayoutError(selected, records, positions, maskDimensions(), allow);
+    const blocked = pairing.blocked || Boolean(error || layoutError) || remaining > 0;
+    const reason = pairing.blocked ? '待核对配对'
+      : error ? '待检查页序'
+      : ungraded ? '待批阅'
+      : pending && !allow ? '待核分'
+      : invalid ? '待定位'
+      : '待检查位置或纸张';
+    maskState.textContent = label + '套印' + (
+      blocked ? ' · ' + reason
+      : busy ? ' · 正在更新'
+      : pending ? ' · 将跳过 ' + pending + ' 空'
+      : '可用'
+    );
+    maskState.classList.toggle('is-ready', !busy && !blocked && !pending);
     const describe = (p) => p.name + '（' + sideName[p.side] + '）';
     const summary = $('maskSummary');
-    summary.classList.toggle('error', Boolean(error && pages.length));
+    summary.classList.toggle('error', pairing.blocked || Boolean((error || layoutError) && pages.length));
     summary.textContent =
+      (pairing.blocked && pairing.summary + '，请回到逐空批阅核对配对。') ||
       error ||
+      layoutError ||
       [
         label + ' ' + selected.length + ' 页',
         '首张 ' + describe(selected[0]),
@@ -694,6 +748,7 @@ export function createDailyController({
       ]
         .filter(Boolean)
         .join(' · ');
+    maskState.title = summary.textContent;
     const missing =
       !singleScanSide($('first').value) &&
       files.length % 2 &&
@@ -706,8 +761,7 @@ export function createDailyController({
         : '请在打印机中选择单面打印。翻面装纸后，按最先进纸的原卷核对首张，必要时切换顺序。');
     $('download').textContent = '下载' + label + ' PDF 蒙版';
     $('print').textContent = '打印' + label + '蒙版';
-    $('download').disabled = $('print').disabled =
-      busy || Boolean(error) || remaining > 0;
+    $('download').disabled = $('print').disabled = busy || blocked;
   }
   function render() {
     providerInfo = configClient.get()?.provider || providerInfo;
@@ -737,20 +791,26 @@ export function createDailyController({
     const plan = currentExecutionPlan();
     const avail = planModeAvailability(providerInfo || {}, mode, plan);
     const effectiveMode = plan.daily.effectiveMode || mode;
-    const pending = pages.filter(needsReview);
+    const pairing = pairingReview();
+    const progress = dailyProgress(pages, records, positions, pairing);
+    if (!progress.teacherBlanks) reviewCursor = null;
     $('showUsage').disabled = !folder;
 
-    $('review').disabled = busy || !pending.length;
-    $('review').textContent = '套印待核 ' + pending.length + ' 页 →';
+    $('review').disabled = busy || !progress.reviewPages;
+    $('review').textContent = '套印待核 ' + progress.reviewPages + ' 页 →';
 
-    $('csv').disabled = busy || !records.size;
+    $('dailyPairingStatus').hidden = !pairing.issues.length;
+    $('dailyPairingStatus').textContent = pairing.blocked
+      ? pairing.summary + '，整卷汇总和批量输出已暂停'
+      : pairing.issues.length ? '已确认本次配对' : '';
+    $('dailyPairingStatus').classList.toggle('error', pairing.blocked);
+    $('confirmDailyPairing').hidden = !pairing.blocked;
+    $('confirmDailyPairing').disabled = busy;
+    $('csv').disabled = busy || pairing.blocked || !records.size;
     $('reviewLog').hidden = !pages.some((p) =>
       records.get(p.name)?.some((b) => b.audit?.crossPaper),
     );
-    $('reviewLog').disabled = busy;
-    const dims = Object.fromEntries(
-      dimensions.map((id) => [id, $(id).valueAsNumber]),
-    );
+    $('reviewLog').disabled = busy || pairing.blocked;
     $('proof').disabled =
       busy ||
       !canBuildCurrentPageMask(
@@ -758,17 +818,18 @@ export function createDailyController({
         index,
         records,
         positions,
-        dims,
+        maskDimensions(),
         $('allowPending').checked === true,
       );
-    renderMaskSettings(sides);
+    renderMaskSettings(sides, pairing);
     $('setup').disabled = busy;
     $('printing').disabled = busy;
     const aiAllowed = Boolean(plan.daily.available);
-    for (const id of ['pages', 'one', 'batch']) {
+    $('pages').disabled = busy || !p;
+    for (const id of ['one', 'batch']) {
       $(id).disabled = busy || !p || !aiAllowed;
     }
-    const queued = pendingCount(records);
+    const queued = progress.queuedBlanks;
     const crossActive =
       effectiveMode === 'smart' && Boolean(plan.daily.crossPaperReview);
     const canResume = crossActive && queued > 0;
@@ -792,8 +853,8 @@ export function createDailyController({
         (legacyQueueShown
           ? '切换前遗留等待复核 ' +
             queued +
-            ' 空（未发送给当前新供应商，未计入已评完成页）'
-          : '等待复核 ' + queued + ' 空'),
+            ' 空（' + progress.queuedPages + ' 页，未发送给当前新供应商，未计入已评页）'
+          : '等待复核 ' + queued + ' 空（' + progress.queuedPages + ' 页）'),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -898,21 +959,12 @@ export function createDailyController({
 
     $('progress').textContent =
       '已评 ' +
-      (records.size -
-        [...records.values()].filter((bs) => bs.some(isQueued)).length) +
+      progress.graded +
       ' / ' +
       pages.length +
       ' 页 · ' +
       (pages.at(-1)?.paperNumber || 0) +
       ' 份';
-    const pageState = (q) => {
-      const rows = records.get(q.name);
-      if (!rows) return '';
-      if (rows.some(isQueued)) return ' 等待复核';
-      if (rows.some(needsTeacher)) return ' 分数待核';
-      if (workspace.marking && needsReview(q)) return ' 待定位';
-      return ' ✓';
-    };
     $('pages').replaceChildren(
       ...pages.map(
         (q, viewIndex) =>
@@ -923,8 +975,7 @@ export function createDailyController({
               ' 份' +
               sideName[q.side] +
               ' · ' +
-              q.name +
-              pageState(q),
+              q.name + ' · ' + (progress.labels.get(q) || '未评'),
             viewIndex,
           ),
       ),
@@ -941,8 +992,9 @@ export function createDailyController({
       pages.filter((q) => q.paperNumber === p.paperNumber).length === 2
     ) {
       const pairPages = pages.filter((q) => q.paperNumber === p.paperNumber);
-      $('score').textContent +=
-        ' · 整卷 ' + pairTotalText(pairPages.map((q) => positionedBlanks(q)));
+      $('score').textContent += pairing.blocked && pairing.affected.has(p.paperNumber)
+        ? ' · 配对待核'
+        : ' · 整卷 ' + pairTotalText(pairPages.map((q) => positionedBlanks(q)));
     }
     renderTrialPreview();
     let ready = false;
@@ -960,7 +1012,7 @@ export function createDailyController({
       blanks,
       mode,
       busy,
-      records,
+      progress,
       pages,
       ready,
       threshold: currentDecisionPrefs().threshold,
@@ -969,19 +1021,20 @@ export function createDailyController({
       thresholdVisible: thresholdApplicable,
       visionStrategy,
     });
-    if (!batchSettledForRedPen()) {
+    const settled = pages.length > 0 && progress.settled === pages.length;
+    if (!settled) {
       penCapArmed = false;
       penCapClicked = false;
     }
     if (el0('redPenCapEgg')) {
       $('redPenCapEgg').hidden = !penCapArmed || busy;
-      $('redPenCapEgg').disabled = !batchSettledForRedPen() || busy;
+      $('redPenCapEgg').disabled = !settled || busy;
       $('redPenCapEgg').classList?.toggle?.('is-capped', penCapClicked);
       $('redPenCapEgg').setAttribute?.('aria-pressed', String(penCapClicked));
     }
     if (el0('redPenOffDutyNote')) {
       $('redPenOffDutyNote').hidden =
-        !penCapClicked || !batchSettledForRedPen();
+        !penCapClicked || !settled;
       $('redPenOffDutyNote').textContent = '这次，轮到老师交卷了。';
     }
     renderBlanks(p, blanks);
@@ -1124,6 +1177,11 @@ export function createDailyController({
       }
     } catch (err) {
       if (failedPage) index = pages.indexOf(failedPage);
+      if (err.code === 'DAILY_RECORD_CHANGED') {
+        clearTrialPreview();
+        notice(err.message, true);
+        return;
+      }
       notice(
         (failedPage ? failedPage.name + ' · ' : '') +
           err.message +
@@ -1160,6 +1218,7 @@ export function createDailyController({
       ? records.get(pageSnapshot.name).map((b) => ({ ...b }))
       : null;
 
+    assertTargetRules([pageSnapshot], { [pageSnapshot.side]: rulesText });
     const image = await modelImage(pageSnapshot, plan.daily.visionStrategy);
     if (effectiveMode === 'detail') {
       // Detail trial reuses the fine-grading endpoint with trial metering:
@@ -1261,19 +1320,18 @@ export function createDailyController({
   function maskBlob(all) {
     const bytes = buildDailyMaskPdfBytes({
       all,
+      confirmedPairing,
       ...maskOptions(),
       pages,
       currentIndex: index,
       records,
       positions,
-      dimensions: Object.fromEntries(
-        dimensions.map((id) => [id, $(id).valueAsNumber]),
-      ),
+      dimensions: maskDimensions(),
     });
     return new Blob([bytes], { type: 'application/pdf' });
   }
   function saveCsv() {
-    const csv = buildDailyCsvText(pages, records);
+    const csv = buildDailyCsvText(pages, records, confirmedPairing);
     download(
       new Blob([csv], { type: 'text/csv;charset=utf-8' }),
       DAILY_CSV_FILENAME,
@@ -1648,14 +1706,18 @@ export function createDailyController({
       }
     }),
   );
+  let prepareConfigVersion;
   bind('prepare', 'click', () => {
     if (!pages.length) throw new Error('请先打开扫描目录');
     if (pages.length < activeSides().length)
       throw new Error('双面制表需要一对正反面，单面作业请选择单面扫描方式');
+    prepareConfigVersion = currentExecutionPlan().configVersion;
     $('reference').click();
   });
   bind('reference', 'change', () =>
     locked(async () => {
+      const expectedConfigVersion = prepareConfigVersion ?? currentExecutionPlan().configVersion;
+      prepareConfigVersion = undefined;
       const f = $('reference').files[0];
       if (!f) return;
       try {
@@ -1673,6 +1735,7 @@ export function createDailyController({
           sides.map((s) => modelImage(pages.find((p) => p.side === s))),
         );
         const result = await meteredRequest('prepare')('/api/daily/prepare', {
+          expectedConfigVersion,
           ...Object.fromEntries(sides.map((s, i) => [s, images[i]])),
           ...(sides.length === 1 ? { singleSide: sides[0] } : {}),
           reference: { name: f.name, dataUrl },
@@ -1717,8 +1780,21 @@ export function createDailyController({
     stop = true;
     notice('正在暂停，已发出的请求完成保存后停止。');
   });
+  bind('confirmDailyPairing', 'click', () => {
+    const review = pairingReview();
+    if (busy || !review.blocked) return;
+    if (!askConfirm(
+      review.summary + '，可能合并不同学生的成绩。\n' +
+      review.issues.join('\n') +
+      '\n\n请对照原卷。确认按当前列表汇总、导出和套印吗？仅本次有效，不修改历史记录。',
+    )) return;
+    confirmedPairing = review.signature;
+    render();
+    notice('已确认当前扫描列表的配对。重新载入后需要再次核对。');
+  });
   bind('csv', 'click', saveCsv);
   bind('reviewLog', 'click', () => {
+    requireDailyPairing(pages, records, confirmedPairing);
     const log = buildReviewLog(pages, records);
     download(
       new Blob([JSON.stringify(log, null, 2)], { type: 'application/json' }),
@@ -1741,18 +1817,39 @@ export function createDailyController({
       .querySelector('.attention')
       ?.scrollIntoView({ block: 'nearest' });
   });
-  bind('scoreReview', 'click', () => {
-    const match = (q) => records.get(q.name)?.some(needsTeacher);
-    const target = pages.slice(index + 1).find(match) || pages.find(match);
-    if (!target) return;
-    index = pages.indexOf(target);
-    placing = '';
-    clearTrialPreview();
-    render();
-    $('results')
-      .querySelector('.score-pending')
-      ?.scrollIntoView({ block: 'nearest' });
-  });
+  function jumpToReview() {
+    if (busy || !pages.length) return;
+    const current = records.get(pages[index].name) || [];
+    // In filtered mode the first pending blank is already at the top.
+    const after = reviewCursor
+      ? current.findIndex((b) => b.id === reviewCursor.id)
+      : workspace.pendingOnly ? current.findIndex(needsTeacher) : -1;
+    for (let step = 0; step <= pages.length; step++) {
+      const i = (index + step) % pages.length;
+      const page = pages[i];
+      const rows = records.get(page.name) || [];
+      const target = (step ? rows : rows.slice(after + 1)).find(needsTeacher);
+      if (!target) continue;
+      index = i;
+      placing = '';
+      clearTrialPreview();
+      reviewCursor = { page, id: target.id };
+      render();
+      const { input, row, blank } = reviewFields.get(target.id);
+      input.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'nearest' });
+      if (isValidNormalizedPoint([blank.x, blank.y])) {
+        const scan = $('scan'), pane = $('scanScroll');
+        const center = () => {
+          pane.scrollTop = Math.max(0, scan.offsetHeight * blank.y - pane.clientHeight / 2);
+        };
+        if (scan.complete) center();
+        else scan.onload = center;
+      }
+      return;
+    }
+  }
+  bind('scoreReview', 'click', jumpToReview);
   bind('allowPending', 'change', render);
   bind('maskSide', 'change', () => renderMaskSettings(activeSides()));
   bind('maskOrder', 'change', () => {
@@ -1819,7 +1916,8 @@ export function createDailyController({
       stop = true;
       deferredSync = null;
       listeners.abort();
-      $('scan').onerror = $('sheet').onclick = null;
+      $('scan').onload = $('scan').onerror = $('sheet').onclick = null;
+      reviewFields.clear();
       for (const side of ['front', 'back'])
         $(side + 'Template').onchange = null;
       if (printFrame) {

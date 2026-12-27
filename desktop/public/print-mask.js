@@ -51,24 +51,20 @@ export function maskPreview(kind, paperWidth) {
   };
 }
 
-export function createMaskPdf(pages, { width, height, frontX = 0, frontY = 0, backX = 0, backY = 0 }, { allowPending = false } = {}) {
+// Preflight and PDF generation must agree on calibrated, full-stroke bounds.
+// Without a consumer this walks the marks without constructing any PDF data.
+function visitMaskPages(pages, { width, height, frontX = 0, frontY = 0, backX = 0, backY = 0 }, allowPending, consume) {
   if (![width,height].every(n => Number.isFinite(n) && n >= 50 && n <= 1200) ||
       ![frontX,frontY,backX,backY].every(n => Number.isFinite(n) && Math.abs(n) <= 50))
     throw new Error('请核对纸张尺寸和套印偏移量（毫米）');
   if (!pages.length) throw new Error('没有可打印的扫描页');
-  const objects = [];
-  const add = value => { objects.push(value); return objects.length; };
-  add('<< /Type /Catalog /Pages 2 0 R >>');
-  add('');
-  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
-  const kids = [];
   for (const page of pages) {
     if (!page.blanks?.length) throw new Error(page.name + ' 尚未完成批阅');
     const rate = pageAccuracy(page.blanks);
     const pending = b => allowPending && b.score === null;
     if (!rate && (!allowPending || page.blanks.some(b => !pending(b) && !pageAccuracy([b]))))
       throw new Error(page.name + ' 请先确认分数和落笔位置');
-    const strokes = [`0.82 0.08 0.12 RG ${pen} w 1 J 1 j`];
+    const points = consume && [];
     const dx = page.side === 'back' ? backX : frontX;
     const dy = page.side === 'back' ? backY : frontY;
     for (const b of page.blanks) {
@@ -81,6 +77,27 @@ export function createMaskPdf(pages, { width, height, frontX = 0, frontY = 0, ba
       const margin = bounds[kind];
       if (x < margin.x || y < margin.y || x > pt(width)-margin.x || y > pt(height)-margin.y)
         throw new Error(page.name + ' · ' + b.id + ' 标记超出纸边，请调整位置或偏移');
+      points?.push({ x, y, kind });
+    }
+    consume?.(rate, points);
+  }
+}
+
+export function validateMaskLayout(pages, dimensions, { allowPending = false } = {}) {
+  visitMaskPages(pages, dimensions, allowPending);
+}
+
+export function createMaskPdf(pages, dimensions, { allowPending = false } = {}) {
+  const { width, height } = dimensions;
+  const objects = [];
+  const add = value => { objects.push(value); return objects.length; };
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('');
+  const font = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
+  const kids = [];
+  visitMaskPages(pages, dimensions, allowPending, (rate, points) => {
+    const strokes = [`0.82 0.08 0.12 RG ${pen} w 1 J 1 j`];
+    for (const { x, y, kind } of points) {
       const path = marks[kind].map(line =>
         line.map(([a, c], i) => number(x + a) + ' ' + number(y + c) + (i ? ' l' : ' m')).join(' ')
       ).join(' ');
@@ -90,7 +107,7 @@ export function createMaskPdf(pages, { width, height, frontX = 0, frontY = 0, ba
     const stream = strokes.join('\n') + '\n';
     const content = add('<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream');
     kids.push(add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+number(pt(width))+' '+number(pt(height))+'] /Resources << /Font << /F1 '+font+' 0 R >> >> /Contents '+content+' 0 R >>')+' 0 R');
-  }
+  });
   objects[1] = '<< /Type /Pages /Count '+kids.length+' /Kids ['+kids.join(' ')+'] >>';
   let pdf = '%PDF-1.4\n';
   const offsets = [0];

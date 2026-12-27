@@ -93,12 +93,13 @@ function parseGridMarker(answer, rowNumber, max) {
   return { scale: numbers, criteriaText };
 }
 
-export function parseDecisionRules(rulesText) {
+export function parseDecisionRules(rulesText, { allowMalformedGrid = false } = {}) {
   if (typeof rulesText !== "string") throw badRequest("评分表须为多行文本字符串");
   let parsed;
   try {
     parsed = parseRules(rulesText);
   } catch (err) {
+    if (allowMalformedGrid) throw err; // preserve the legacy detail endpoint's base-rule errors
     throw badRequest(err?.message || "评分表格式有误");
   }
   const rawLines = String(rulesText || "")
@@ -108,8 +109,14 @@ export function parseDecisionRules(rulesText) {
   return parsed.map((r, i) => {
     const line = rawLines[i] || `${r.id} | ${r.max} | ${r.answer}`;
     if (r.answer.startsWith("【分档")) {
-      const { scale, criteriaText } = parseGridMarker(r.answer, i + 1, r.max);
-      return { id: r.id, max: r.max, answer: r.answer, line, criteriaText, scale };
+      try {
+        const { scale, criteriaText } = parseGridMarker(r.answer, i + 1, r.max);
+        return { id: r.id, max: r.max, answer: r.answer, line, criteriaText, scale };
+      } catch (error) {
+        // Older detail clients treated malformed tags as part of the answer.
+        // Limit compatibility to that row so every other scale stays enforced.
+        if (!allowMalformedGrid || error.statusCode !== 400) throw error;
+      }
     }
     return {
       id: r.id,

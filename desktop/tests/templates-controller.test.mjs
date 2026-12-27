@@ -235,6 +235,34 @@ test('B06.3 late single rubric result after switching template (even with same q
   assert.equal(draftA.questions[0].rubric, 'A迟到的细则', 'captured A draft question itself received result');
 });
 
+test('切题和单题细则绑定发起时的配置、底图、草稿和教师编辑', async () => {
+  for (const kind of ['layout', 'rubric']) {
+    for (const change of ['edit', 'reopen', 'canvas']) {
+      const gate = deferred();
+      const rig = makeRig({
+        templates: [{ id: 'tplA', name: 'A', questions: [
+          { id: 'q1', question: '1', rubric: '原细则', maxScore: 3, box: { x: 0, y: 0, w: 1, h: 1 } },
+        ] }],
+        postJsonImpl: () => gate.promise,
+      });
+      rig.model.config.configVersion = 'provider-at-start';
+      rig.controller.selectTemplateForEditing('tplA');
+      const pending = kind === 'layout' ? rig.controller.detectTemplateLayout() : rig.controller.generateSingleRubric();
+      assert.equal(rig.postCalls[0].body.expectedConfigVersion, 'provider-at-start');
+      if (change === 'reopen') rig.controller.selectTemplateForEditing('tplA');
+      if (change === 'canvas') rig.model.tplPaperCanvas = {};
+      if (change === 'edit') {
+        rig.els.qRubricInput.value = '新输入';
+        rig.controller.syncInspector();
+      }
+      gate.resolve({ questions: [{ id: 'wrong' }], rubric: '迟到的 AI 结果' });
+      assert.equal((await pending).staleView, true);
+      assert.equal(rig.tplEditor.questions[0].id, 'q1');
+      assert.equal(rig.tplEditor.questions[0].rubric, change === 'edit' ? '新输入' : '原细则');
+    }
+  }
+});
+
 test('B06.3 saveTemplate preserves __auto_match__, batch partial confirm branch, and bindEvents dispose', async (t) => {
   const tpl = {
     id: 'tplA', name: '模板A', pageSide: 'auto', questions: [

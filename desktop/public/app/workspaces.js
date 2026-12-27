@@ -107,5 +107,9 @@ export function createWorkspaces(deps) {
       setBusy(false);
     };
   }
-  return { bind, acceptListing, start: () => navigation.start() };
+  return {
+    bind, acceptListing,
+    navigate: (...args) => navigation.navigate(...args),
+    start: () => navigation.start(),
+  };
 }

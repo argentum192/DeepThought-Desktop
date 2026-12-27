@@ -1,8 +1,61 @@
 import { verdict } from "../daily-rules.js";
-import { createMaskPdf } from "../print-mask.js";
+import { createMaskPdf, validateMaskLayout } from "../print-mask.js";
 
 export const DAILY_CSV_FILENAME = "逐空成绩.csv";
 const SIDE_NAMES = Object.freeze({ front: "正面", back: "背面" });
+
+// A page can still match its IndexedDB key while its adjacent sheet changes.
+// Compare the full scan relationship, including when the view shows one side.
+export function dailyPairingReview(pages, records, confirmed = "") {
+  const issues = [];
+  const affected = new Set();
+  let legacy = 0;
+  for (const page of pages) {
+    const now = page.pairing;
+    const blanks = records.get(page.name);
+    if (!now || !blanks?.length) continue;
+    const old = blanks[0].pairing;
+    let reason;
+    if (!old) {
+      if (now.single) continue;
+      reason = "旧记录，配对未经验证";
+      legacy++;
+    } else if (old.single !== now.single) {
+      reason = "单面与双面模式已切换";
+    } else if (old.side !== now.side) {
+      reason = "面次已变化";
+    } else if (old.partner && old.partner !== now.partner) {
+      reason = "原配对页为「" + old.partner + "」";
+    } else if (old.partner && (old.partnerMtimeMs !== now.partnerMtimeMs ||
+        old.partnerSize !== now.partnerSize)) {
+      reason = "配对图片已更新";
+    } else {
+      // A trailing odd page may acquire its missing side as scanning continues.
+      continue;
+    }
+    affected.add(page.paperNumber);
+    const partner = now.single ? "单面" : "现配「" + (now.partner || "缺面") + "」";
+    issues.push("第 " + page.paperNumber + " 份「" + page.name + "」：" + reason + "，" + partner);
+  }
+  const changed = issues.length - legacy;
+  const summary = [
+    changed && changed + " 页配对变化",
+    legacy && legacy + " 页旧记录配对未经验证",
+  ].filter(Boolean).join("，");
+  // Never persist approval. A different list or another conflict invalidates it.
+  const signature = issues.length ? JSON.stringify([
+    pages.map((p) => [p.name, p.size, p.mtimeMs, p.pairing]), issues,
+  ]) : "";
+  return { affected, issues, summary, signature, blocked: Boolean(signature && signature !== confirmed) };
+}
+
+export function requireDailyPairing(pages, records, confirmed) {
+  // Historical direct encoder callers can supply bare rows without scan metadata.
+  // The controller always supplies a token (empty until explicitly confirmed).
+  if (confirmed === undefined && !pages.some((p) => records.get(p.name)?.[0]?.pairing)) return;
+  const review = dailyPairingReview(pages, records, confirmed);
+  if (review.blocked) throw new Error(review.summary + "，请先在逐空批阅中核对配对。");
+}
 
 export function isValidNormalizedPoint(point) {
   return (
@@ -138,7 +191,8 @@ function csvReason(b) {
 /**
  * Build UTF-8 BOM CSV string (12 columns, order, BOM, escaping and formula guard unchanged).
  */
-export function buildDailyCsvText(pages, records) {
+export function buildDailyCsvText(pages, records, confirmedPairing) {
+  requireDailyPairing(pages, records, confirmedPairing);
   const rows = [
     [
       "试卷序号",
@@ -250,6 +304,22 @@ export function planMaskBatch(pages, maskSide = "both", maskOrder) {
   };
 }
 
+function maskPages(selected, records, positions) {
+  return selected.map((p) => ({
+    ...p,
+    blanks: positionBlanks(records.get(p.name), positions?.[p.side]),
+  }));
+}
+
+export function maskLayoutError(selected, records, positions, dimensions, allowPending = false) {
+  try {
+    validateMaskLayout(maskPages(selected, records, positions), dimensions, { allowPending });
+    return "";
+  } catch (error) {
+    return error.message;
+  }
+}
+
 /**
  * Build vector-only mask PDF bytes via print-mask.js. Throws (refuses) on missing pages, missing blanks,
  * null scores, invalid coordinates, out-of-bounds marks or bad paper metrics.
@@ -264,16 +334,14 @@ export function buildDailyMaskPdfBytes({
   positions,
   dimensions,
   allowPending = false,
+  confirmedPairing,
 }) {
+  if (all) requireDailyPairing(pages, records, confirmedPairing);
   const { selected, error } = all
     ? planMaskBatch(pages, maskSide, maskOrder)
     : { selected: [pages[currentIndex]].filter(Boolean) };
   if (error) throw new Error(error);
-  const maskPages = selected.map((p) => ({
-    ...p,
-    blanks: positionBlanks(records.get(p.name), positions?.[p.side]),
-  }));
-  return createMaskPdf(maskPages, dimensions, { allowPending });
+  return createMaskPdf(maskPages(selected, records, positions), dimensions, { allowPending });
 }
 
 export function buildDailyMaskFilename(all, currentPage, maskSide = "both") {
@@ -285,18 +353,5 @@ export function buildDailyMaskFilename(all, currentPage, maskSide = "both") {
 export function canBuildCurrentPageMask(pages, currentIndex, records, positions, dimensions, allowPending = false) {
   const p = pages[currentIndex];
   if (!p || !records.has(p.name)) return false;
-  try {
-    buildDailyMaskPdfBytes({
-      all: false,
-      pages,
-      currentIndex,
-      records,
-      positions,
-      dimensions,
-      allowPending,
-    });
-    return true;
-  } catch {
-    return false;
-  }
+  return !maskLayoutError([p], records, positions, dimensions, allowPending);
 }

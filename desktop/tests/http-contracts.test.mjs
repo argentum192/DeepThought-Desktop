@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/
 import os from 'node:os';
 import path from 'node:path';
 import { createDesktopServer } from '../server.mjs';
+import { gradingPolicySnapshot } from '../public/shared/grading-policy.js';
 import { createZipBuffer } from '../../scripts/lib/zip-codec.mjs';
 
 const PNG_BASE64 =
@@ -1036,6 +1037,30 @@ test('并行批卷的自动切题和题目评分共享同一上限，模型配�
   assert.equal(changed.status, 409);
   assert.equal(changed.json.code, 'CONFIG_CHANGED');
   assert.equal(respond.modelCalls.length, 4);
+});
+
+test('整卷连批在发图前检查整套评分策略，其他界面设置不干扰批次', async (t) => {
+  const { base, fetcher } = await startGroup(t);
+  const config = (await api(base, '/api/config')).json;
+  const original = gradingPolicySnapshot(config);
+  assert.equal(gradingPolicySnapshot({ ...config, scanner: { folderPath: 'elsewhere' } }), original);
+  for (const change of [
+    { threshold: 0.99 }, { mode: 'MANUAL' }, { reviewThreshold: 0.1 },
+    { compareAll: true }, { pointComparisonEnabled: false }, { concurrency: 6 },
+    { defaultRubricForAuto: '新标准' },
+  ]) {
+    const expectedGradingPolicy = gradingPolicySnapshot({ grading: { ...config.grading, ...change } });
+    assert.notEqual(expectedGradingPolicy, original);
+    for (const route of ['/api/grade/paper', '/api/layout/detect']) {
+      const response = await api(base, route, {
+        method: 'POST',
+        body: { onlyUngraded: true, sourceFile: 'test.png', items: gradingItems(), image: PNG_DATA_URL, expectedGradingPolicy },
+      });
+      assert.equal(response.status, 409);
+      assert.equal(response.json.code, 'CONFIG_CHANGED');
+    }
+  }
+  assert.equal(fetcher.modelCalls.length, 0);
 });
 
 test('C01 grading: classify-side, empty crops 400, NDJSON+history, forceReview, single failure, disconnect, write failure', async (t) => {

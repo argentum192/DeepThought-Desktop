@@ -1033,12 +1033,8 @@ async function runDecisionsBrowserChecks({
   await sleep(160);
 
   await setMode("smart", 0.98);
-  await ev(`(() => {
-    const pick = document.getElementById('conflictPolicy');
-    if (pick.value !== 'review') throw new Error('default conflict policy');
-    pick.value = 'human';
-    pick.dispatchEvent(new Event('change'));
-  })()`);
+  assert.equal(await ev("document.getElementById('conflictPolicy').value"), "human",
+    "a new folder leaves conflicting scores to the teacher");
   const modeUi = await ev(`(() => {
     const prefs = JSON.parse(localStorage.getItem('daily:settings:' + document.getElementById('path').value));
     return {
@@ -1074,6 +1070,9 @@ async function runDecisionsBrowserChecks({
 
   const page1Ui = await ev(`(() => ({
     score: document.getElementById('score').textContent,
+    settled: document.getElementById('dailySettled').textContent,
+    pending: document.getElementById('dailyPending').textContent,
+    unplaced: document.getElementById('dailyUnplaced').textContent,
     results: document.getElementById('results').textContent,
     dlDisabled: document.getElementById('download').disabled,
     printDisabled: document.getElementById('print').disabled,
@@ -1082,6 +1081,9 @@ async function runDecisionsBrowserChecks({
     reuseDisabled: document.getElementById('reusePositions').disabled,
   }))()`);
   assert.ok(page1Ui.score.includes("已确认小计 5.5 / 12 分"), page1Ui.score);
+  assert.equal(page1Ui.settled, "已定分 0 / 6 页");
+  assert.equal(page1Ui.pending, "教师待核 1 页 / 2 空");
+  assert.equal(page1Ui.unplaced, "待定位 1 页 / 7 空");
   assert.ok(page1Ui.results.includes("快判候选 0 分 · 61%　复核 1 分　请确认"), "exact conflict text with 0 candidate rendered");
   assert.ok(page1Ui.results.includes("未转录"), "fast non-reviewed blanks labeled 未转录");
   assert.equal(page1Ui.dlDisabled && page1Ui.printDisabled, true, "pending scores cannot print");
@@ -1100,7 +1102,19 @@ async function runDecisionsBrowserChecks({
   assert.equal(await ev("document.getElementById('usageRange').options.length"), 2);
   await ev("document.getElementById('usageDialog').close()");
   // 3) Manual score 0 on blank 4 + manual position move on blank 1(1): flags and audit independent.
-  await setBlankScore("4", 0);
+  await ev("document.getElementById('scoreReview').click()");
+  await waitInPage("document.activeElement.matches('#results .blank[data-id=\"4\"] input')",
+    "first teacher-only blank focused");
+  await setSentinel();
+  await ev(`(() => {
+    const field = document.activeElement;
+    field.value = '0';
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  })()`);
+  await waitNotice("已保存人工校正。", "manual zero saved with Enter");
+  await waitInPage("document.activeElement.matches('#results .blank[data-id=\"5\"] input')",
+    "next teacher-only blank focused on the same page");
+  assert.equal(await ev("document.getElementById('dailyPending').textContent"), "教师待核 1 页 / 1 空");
   await ev(`(() => {
     const row = [...document.querySelectorAll('#results .blank')].find((el) => el.dataset.id === '1(1)');
     row.querySelector('button').click();

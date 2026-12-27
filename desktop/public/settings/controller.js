@@ -63,7 +63,8 @@ export function buildProviderPatch(values = {}) {
       models = { decision: m, review: m, carbon: m };
       singleModel = true;
       settingsMode = values.settingsMode === 'advanced' ? 'advanced' : 'simple';
-    } else if (values.settingsMode === 'simple' && singleId) {
+    } else if (values.settingsMode === 'simple') {
+      if (!singleId) throw new Error('请先填写模型 ID。');
       models = { decision: singleId, review: singleId, carbon: singleId };
       singleModel = true;
       settingsMode = 'simple';
@@ -134,9 +135,11 @@ export function createSettingsController({
     throw new Error('createSettingsController requires configClient and view');
 
   function render() {
+    resetProbe();
     view.renderForm(configClient.get());
   }
 
+  let probeRevision = 0;
   let whaleTimer = null;
   let whaleNoteTimer = null;
 
@@ -147,9 +150,16 @@ export function createSettingsController({
     }
   }
 
-  function onProviderSelectChange() {
+  function resetProbe() {
+    probeRevision++;
     clearWhaleNoteTimer();
     view.setWhaleVisible?.(false);
+    view.setTestStatus?.('', false);
+    view.setProviderLog?.('');
+  }
+
+  function onProviderSelectChange() {
+    resetProbe();
     view.renderProviderFields(configClient.get());
   }
 
@@ -224,13 +234,14 @@ export function createSettingsController({
         values.active !== '__new_custom__' &&
         isDeepSeekOfficialBase(values.active);
       const m =
-        (isDsSelected
-          ? values.deepSeekModel || values.customSingleModel
-          : values.customSingleModel ||
-            values.customModels.review ||
+        values.settingsMode === 'advanced'
+          ? values.customModels.review ||
             values.customModels.decision ||
-            values.customModels.carbon) || '';
-      if (!String(m).trim()) {
+            values.customModels.carbon
+          : isDsSelected
+            ? values.deepSeekModel
+            : values.customSingleModel;
+      if (!String(m || '').trim()) {
         hooks.alert?.('请先填写一个模型 ID，再点击「仅用此模型」。');
         return { ok: false, reason: 'empty_model' };
       }
@@ -256,8 +267,8 @@ export function createSettingsController({
   }
 
   async function testProvider() {
-    clearWhaleNoteTimer();
-    view.setWhaleVisible?.(false);
+    resetProbe();
+    const revision = probeRevision;
     view.setProviderLog(
       '正在用程序生成的随机短码小图测试（验证鉴权、看图与 JSON 输出；不使用学生试卷，会产生少量 Token 用量）…',
     );
@@ -274,21 +285,24 @@ export function createSettingsController({
         const isDsSelected =
           values.active !== '__new_custom__' &&
           isDeepSeekOfficialBase(values.active);
-        const base = isDsSelected ? values.active : values.customBase;
+        const base = String(
+          isDsSelected ? values.active : values.customBase || '',
+        ).trim();
+        if (!base) throw new Error('请先填写自定义供应商的 HTTPS 基础地址。');
         const isSimple = values.settingsMode === 'simple';
         const singleId = isDsSelected
           ? values.deepSeekModel || values.customSingleModel
           : values.customSingleModel;
-        const modelsList =
-          isSimple && singleId
-            ? [singleId]
-            : Object.values(values.customModels).filter(Boolean);
+        const modelsList = (
+          isSimple ? [singleId] : Object.values(values.customModels || {})
+        )
+          .map((id) => String(id || '').trim())
+          .filter(Boolean);
+        if (!modelsList.length) throw new Error('请先填写要测试的模型 ID。');
         target = {
           kind: 'custom',
           base,
-          modelsList: modelsList.length
-            ? modelsList
-            : [singleId || 'deepseek-flash'],
+          modelsList,
           ...(values.customApiKey ? { apiKey: values.customApiKey } : {}),
         };
       }
@@ -296,17 +310,22 @@ export function createSettingsController({
         vision: true,
         target,
       });
+      if (probeRevision !== revision) return { ok: false, reason: 'stale' };
       view.setProviderLog((res.lines || []).join('\n'));
       if (res.config) {
         configClient.acceptPublicConfig(res.config, {
           source: 'provider-test',
         });
+        view.refreshPreviewFromForm?.(configClient.get());
+        view.renderPolicyCapabilities?.(configClient.get());
       }
+      const scope = res.skippedDecisions ? '，未测试 Decisions 快判' : '';
+      const temporary = res.ok && !res.config ? '。仅验证本次表单，保存并复测后更新状态。' : '';
       view.setTestStatus?.(
         res.ok
-          ? '✓ 连接与看图测试通过'
+          ? '✓ 连接与看图测试通过' + scope + temporary
           : res.mode === 'vision'
-            ? '读图测试未全部通过（详情见下方）'
+            ? '读图测试未全部通过（详情见下方）' + scope
             : '测试完成',
         Boolean(res.ok),
       );
@@ -314,6 +333,7 @@ export function createSettingsController({
       hooks.updateAppStatusBadge?.();
       return { ok: res.ok !== false, response: res };
     } catch (err) {
+      if (probeRevision !== revision) return { ok: false, reason: 'stale' };
       view.setProviderLog(`测试失败：${err.message}`);
       view.setTestStatus?.('测试请求失败：' + err.message, false);
       return { ok: false, error: err };
@@ -354,6 +374,12 @@ export function createSettingsController({
   async function savePolicy() {
     try {
       const patch = buildPolicyPatch(view.readPolicyFormValues());
+      for (const [field, id] of Object.entries({
+        mode: 'cfgMode', threshold: 'cfgThreshold', compareAll: 'cfgCompareAll',
+        reviewThreshold: 'cfgReviewThreshold',
+      })) {
+        if (getElement?.(id)?.disabled) delete patch.grading[field];
+      }
       await configClient.patch(patch);
       render();
       hooks.setStatus?.('评分与切题设置已保存。', 'ok');
@@ -455,9 +481,13 @@ export function createSettingsController({
     on(getEl('btnSaveProvider'), 'click', () => saveProvider());
     on(getEl('btnTestProvider'), 'click', () => testProvider());
     on(getEl('whaleTailEgg'), 'click', () => whaleTailClick());
-    on(getEl('cfgAdvancedFold'), 'toggle', () =>
-      view.syncAdvancedFoldToggle?.(),
-    );
+    on(getEl('cfgAdvancedFold'), 'toggle', () => {
+      if (view.syncAdvancedFoldToggle?.()) resetProbe();
+    });
+    const edited = () => {
+      resetProbe();
+      view.refreshPreviewFromForm?.();
+    };
     for (const id of [
       'cfgCustomSingleModel',
       'cfgDeepSeekModel',
@@ -467,11 +497,13 @@ export function createSettingsController({
       'cfgGoogleDecision',
       'cfgGoogleReview',
       'cfgGoogleCarbon',
+      'cfgGoogleKey',
       'cfgCustomKey',
       'cfgCustomBase',
+      'cfgProxyUrl',
     ]) {
-      on(getEl(id), 'input', () => view.refreshPreviewFromForm?.());
-      on(getEl(id), 'change', () => view.refreshPreviewFromForm?.());
+      on(getEl(id), 'input', edited);
+      on(getEl(id), 'change', edited);
     }
     on(getEl('btnSavePolicy'), 'click', () => savePolicy());
     on(getEl('btnSettingsPickFolder'), 'click', () => pickFolder());
@@ -483,6 +515,7 @@ export function createSettingsController({
 
     return {
       dispose() {
+        probeRevision++;
         for (const remove of removers.splice(0)) remove();
         if (whaleTimer !== null) {
           clearTimeout(whaleTimer);

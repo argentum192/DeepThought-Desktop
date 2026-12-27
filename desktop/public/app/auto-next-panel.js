@@ -129,9 +129,13 @@ export function createAutoNextPanel(deps) {
     getSnapshot: () => {
       const queue = getActiveQueueFiles();
       const totals = scoreOverlay.computeTotals();
-      const remainingUngraded = queue.filter(
-        (f) => f.key !== state.activeFileKey && !getCachedEntryForQueueItem(f),
-      ).length;
+      let remainingUngraded = 0;
+      let pendingPages = 0;
+      for (const file of queue) {
+        const page = file.key === state.activeFileKey ? totals : getCachedEntryForQueueItem(file)?.totals;
+        if (!page) remainingUngraded++;
+        else if (page.unresolved > 0) pendingPages++;
+      }
       return {
         folderKey: getActiveFolderKey(),
         queueSig: queue.map((f) => `${f.name}:${f.mtimeMs || 0}`).join("|"),
@@ -142,11 +146,13 @@ export function createAutoNextPanel(deps) {
         gradingBusy: state.gradingBusy,
         queueLength: queue.length,
         remainingUngraded,
+        pendingPages,
         folderConfigured: state.folder.configured,
         folderMissing: state.folder.missing,
         dialogsOpen: Boolean(
           $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open ||
-          $("paperBatchDialog")?.open,
+          $("paperBatchDialog")?.open || $("firstPaperDialog")?.open ||
+          globalThis.document?.querySelector?.("dialog.single-trial[open]"),
         ),
         unresolved: totals.unresolved,
         earned: totals.earned,

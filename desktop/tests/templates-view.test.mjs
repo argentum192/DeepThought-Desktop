@@ -58,11 +58,26 @@ test('B06.2 selectors preserve __auto_match__, render sidebar and callback on it
   ];
   view.renderSelectors({ templates, configActiveTemplateId: 't2', editingTemplateId: 't2' });
   assert.equal(map.activeTemplateSelect.value, '__auto_match__', 'previous __auto_match__ kept');
-  assert.deepEqual(map.activeTemplateSelect.options.map((o) => o.value), ['__auto_match__', 't1', 't2', '__ai_auto__']);
+  assert.deepEqual(map.activeTemplateSelect.options.map((o) => o.value), ['', '__auto_match__', 't1', 't2', '__ai_auto__']);
   assert.equal(map.templateList.children.length, 2);
   assert.equal(map.templateList.children[0]._strong.textContent, '正模板');
   map.templateList.children[1].click();
   assert.deepEqual(selected, ['t2']);
+});
+
+test('新安装、旧版演示偏好和已删除模板都停留在未选择，仍允许手动选择演示', () => {
+  const { map, view } = makeRig();
+  const templates = ['tpl-chemistry-18-sample', 'tpl-chemistry-18-4-single', 'teacher']
+    .map((id) => ({ id, name: id, questions: [] }));
+  for (const configActiveTemplateId of ['', 'removed', ...templates.slice(0, 2).map(t => t.id)]) {
+    view.renderSelectors({ templates, configActiveTemplateId });
+    assert.equal(map.activeTemplateSelect.value, '');
+  }
+  view.renderSelectors({ templates, configActiveTemplateId: 'teacher' });
+  assert.equal(map.activeTemplateSelect.value, 'teacher');
+  map.activeTemplateSelect.value = templates[1].id;
+  view.renderSelectors({ templates });
+  assert.equal(map.activeTemplateSelect.value, templates[1].id);
 });
 
 test('B06.2 reference panel restores per-template materials on switch, clears error via setRubricError, delete goes via callback without direct mutation', () => {

@@ -217,6 +217,7 @@ test("逐空界面：选择模板并本地预览，正面合并、背面照旧�
   $ = await session(2);
   assert.equal($("frontTemplate").value, "tpl");
   assert.equal($("reviewLog").hidden, false);
+  assert.equal($("dailyPairingStatus").hidden, true, "复核与手动改零后重开仍保留配对信息");
   assert.equal(collectInputs($("results"))[0].value, 0);
   assert.equal($("batch").disabled, true);
   const repo = createDailyRepository();

@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest"><strong>下载 Windows x64 便携版</strong></a>
-  · 源码版本 v2.4.0
+  · 源码版本 v2.4.2
   · <a href="docs/guide.md">使用指南</a>
   · <a href="desktop/windows/UPGRADE.md">升级与备份</a>
   · <a href="CHANGELOG.md">更新日志</a>

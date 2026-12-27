@@ -19,6 +19,35 @@ function baseQuestions() {
   ];
 }
 
+test('整卷首次切题和重新定位均使用该次阅卷捕获的供应商版本', async () => {
+  const canvas = { width: 1 };
+  const session = createGradingSession();
+  session.getQuestions = () => baseQuestions().map((q) => ({ ...q, question: '1', rubric: q.id }));
+  const bodies = [];
+  const run = { expectedConfigVersion: 'saved-v', paperCanvas: canvas, abort: new AbortController() };
+  const controller = createGradingController({
+    session, overlay: {}, writer: {},
+    runSession: {
+      getActiveWholeRun: () => null, isRunCurrent: () => true,
+      startWholePaper: ({ prepareQuestions }) => prepareQuestions(run),
+    },
+    commitCoordinator: { prepareRegrade: async () => ({ ok: true }) },
+    getPageSnapshot: () => ({}), getTemplate: () => null,
+    hooks: { getPaperCanvas: () => canvas },
+    exportLayoutJpeg: () => 'image',
+    postJson: async (url, body) => {
+      assert.equal(url, '/api/layout/detect');
+      bodies.push(body);
+      return { questions: baseQuestions().map((q) => ({ ...q, id: 'auto-' + q.id, question: '1' })) };
+    },
+  });
+  await controller.gradeCurrentPaper();
+  const redetected = await controller.aiRedetect();
+  assert.deepEqual(redetected.map((q) => q.rubric), ['q1', 'q2']);
+  assert.deepEqual(bodies.map((body) => body.expectedConfigVersion), ['saved-v', 'saved-v']);
+  assert.ok(Array.isArray(bodies[1].hintQuestions));
+});
+
 test('B04.2 UI/session, cache, disk and HTTP export converge on manual 0 with frozen crop-free writer snapshots', async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pg-b04-ctrl-'));
   const mockFetcher = async () => {

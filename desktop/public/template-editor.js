@@ -5,8 +5,9 @@
 import { clampBox } from './paper-image.js';
 
 export class BoxCanvasEditor {
-  constructor({ overlayEl, onChange = () => {}, onSelect = () => {} }) {
+  constructor({ overlayEl, onChange = () => {}, onSelect = () => {}, allowCreate = true }) {
     this.overlayEl = overlayEl;
+    this.allowCreate = allowCreate;
     this.onChange = onChange;
     this.onSelect = onSelect;
     this.questions = [];
@@ -84,6 +85,7 @@ export class BoxCanvasEditor {
       }
 
       // Draw a brand-new question box by dragging on empty area
+      if (!this.allowCreate) return;
       e.preventDefault();
       const newId = `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
       const nextNum = String(this.questions.length + 1);

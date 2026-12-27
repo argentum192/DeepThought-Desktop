@@ -267,6 +267,39 @@ test('C04 store: rename failure after retries never loses old file or leaves tmp
   assert.deepEqual(Object.keys(await seed.loadGradeRecords('C:\\A')).sort(), ['after.jpg', 'old.jpg']);
 });
 
+test('模板保存校验评分步长，单条和批量成绩写入原子拒绝越界的模型分与人工分', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pg-scale-test-'));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const store = createStore({ dataDir });
+  const template = (maxScore, scoreStep) => ({
+    name: '步长验证',
+    questions: [{ question: '5', maxScore, scoreStep }],
+  });
+  for (const input of [template(3, 2), template(1.5, 1), template(20, 0.5), template(2, 0)]) {
+    await assert.rejects(store.upsertTemplate(input), { statusCode: 400 });
+  }
+  assert.equal((await store.upsertTemplate(template(4, 2))).questions[0].scoreStep, 2);
+  const old = await store.upsertGradeRecord('A', makeRecord('a.png', '001', 'front', 4, 0));
+  for (const [score, manual] of [
+    [5, 0],
+    [1, -1],
+    [1, 4.5],
+    [-1, null],
+    [NaN, 0],
+    [1, 'invalid'],
+    [1, false],
+  ]) {
+    const bad = makeRecord('a.png', '001', 'front', score, manual);
+    const expected = { code: 'SCORE_OUT_OF_RANGE', statusCode: 400 };
+    await assert.rejects(store.upsertGradeRecord('A', bad), expected);
+    await assert.rejects(
+      store.upsertGradeRecordsBatch('A', [makeRecord('b.png', '002', 'back', 1), bad]),
+      expected,
+    );
+    assert.deepEqual(await store.loadGradeRecords('A'), { 'a.png': old });
+  }
+});
+
 test('C04 store & normalize: manual 0, legacy record without box, backslash/case folder normalization, sanitizeTemplate export', async () => {
   const storeMod = await import('../lib/store.mjs');
   const normMod = await import('../lib/store/normalize.mjs');

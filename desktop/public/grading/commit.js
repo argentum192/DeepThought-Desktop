@@ -43,7 +43,7 @@ export function computeTotalsFromQuestions(questions = []) {
   return {
     earned: earnedR,
     max: maxR,
-    rate: maxR > 0 ? Math.round((earnedR / maxR) * 1000) / 10 : null,
+    rate: maxR > 0 && unresolved === 0 ? Math.round((earnedR / maxR) * 1000) / 10 : null,
     totalCount: questions.length,
     doneCount: questions.length,
     unresolved,
@@ -60,6 +60,7 @@ export function createCommitCoordinator({
   isPageTokenCurrent,
   getCommitted,
   fetchServerRecord,
+  fetchRegradeSnapshot,
   hooks = {},
 } = {}) {
   if (!writer) throw new Error('createCommitCoordinator requires writer');
@@ -98,9 +99,41 @@ export function createCommitCoordinator({
         return { ok: false, reason: 'context_changed' };
       }
 
+      // The folder may have been reselected or edited by another window.
+      // Authorize only the revision observed after our pending writes drained.
+      let snapshot;
+      if (identity.fileName && fetchRegradeSnapshot) {
+        const writerVersion = writer.version?.();
+        try {
+          snapshot = await fetchRegradeSnapshot(identity.folderKey, identity.fileName);
+          if (!snapshot?.version || !Object.hasOwn(snapshot, 'record')) throw new Error('快照不可用');
+        } catch {
+          hooks.setStatus?.('无法核对已保存的成绩，已取消本次阅卷。请检查本地存储或重启阅卷服务后重试。', 'error');
+          return { ok: false, reason: 'read_failed' };
+        }
+        const current = getContextIdentity();
+        if (
+          (isPageTokenCurrent && !isPageTokenCurrent(identity.pageToken)) ||
+          identity.templateChoice !== current.templateChoice || identity.rotation !== current.rotation ||
+          writer.version?.() !== writerVersion || writer.hasPending?.()
+        ) {
+          hooks.setStatus?.('核对期间页面或成绩已变化，请重新开始阅卷。', 'info');
+          return { ok: false, reason: 'context_changed' };
+        }
+      }
       const committed = getCommitted() || {};
-      const previousCacheEntry = clone(committed.cacheEntry);
-      const previousRecord = clone(committed.record);
+      const previousRecord = clone(snapshot ? snapshot.record : committed.record);
+      let previousCacheEntry = clone(committed.cacheEntry);
+      if (snapshot && JSON.stringify(previousRecord) !== JSON.stringify(committed.record)) {
+        previousCacheEntry = previousRecord?.questions?.length &&
+          (!previousRecord.mtimeMs || previousRecord.mtimeMs === identity.mtimeMs)
+          ? {
+              fromPersistedRecord: true, record: { ...previousRecord, recordVersion: snapshot.version }, name: identity.fileName,
+              mtimeMs: identity.mtimeMs, templateId: previousRecord.templateId,
+              templateName: previousRecord.templateName, totalMs: previousRecord.totalMs,
+            }
+          : null;
+      }
       const manualCount = manualCountFromRecord(previousRecord, previousCacheEntry);
       if (manualCount > 0) {
         const confirmed = await hooks.confirmManualOverwrite?.(manualCount);
@@ -112,6 +145,7 @@ export function createCommitCoordinator({
 
       const draft = {
         identity,
+        ...(snapshot ? { recordGuard: { version: snapshot.version, confirmManualOverwrite: manualCount > 0 } } : {}),
         previousCacheEntry,
         previousRecord,
         manualEdits: new Map(),
@@ -131,6 +165,7 @@ export function createCommitCoordinator({
   function bindRunDraft(run, draft) {
     if (!draft) return;
     draft.runSeq = run.runSeq;
+    if (draft.recordGuard) run.recordGuard = draft.recordGuard;
     draft.active = true;
     draftsByRun.set(run.runSeq, draft);
     activeDraft = draft;
@@ -195,6 +230,7 @@ export function createCommitCoordinator({
       name: run.fileName,
       mtimeMs: run.mtimeMs || 0,
       templateId: record.templateId || '',
+      pageSide: record.pageSide,
       templateName: record.templateName || '',
       questions: record.questions.map((q) => ({ ...q, box: q.box ? { ...q.box } : q.box })),
       items: run.items || record.questions,
@@ -248,6 +284,7 @@ export function createCommitCoordinator({
     const serverPersisted = completeEvent?.persisted === true && !completeEvent?.persistError;
 
     if (serverPersisted && draftEditsCount === 0) {
+      writer.bindSavedVersion?.(run.folderKey, run.fileName, completeEvent.recordVersion);
       publishCommitted(run, record, cacheEntry);
       clearDirtyForFile(run.folderKey, run.fileName);
       return { committed: true, extraPost: false, mode: 'server_persisted' };
@@ -273,7 +310,15 @@ export function createCommitCoordinator({
       }
     }
 
-    writer.enqueue(run.folderKey, { ...record, updatedAt: new Date().toISOString() });
+    // An in-flight manual edit needs a second save. Guard it against edits
+    // after the service commit, or against the original revision on retry.
+    const guard = serverPersisted && completeEvent.recordVersion
+      ? { version: completeEvent.recordVersion }
+      : draft?.recordGuard;
+    writer.enqueue(run.folderKey, {
+      ...record, updatedAt: new Date().toISOString(),
+      ...(guard ? { recordGuard: guard } : {}),
+    });
     const ok = await writer.flush().catch(() => false);
     if (ok === true) {
       publishCommitted(run, record, cacheEntry);
@@ -282,6 +327,11 @@ export function createCommitCoordinator({
     }
 
     publishCommitted(run, record, cacheEntry);
+    if (writer.hasConflict?.(run.folderKey, run.fileName)) {
+      markDirty(run.folderKey, run.fileName, record, 'record_changed', true);
+      hooks.setStatus?.('其他窗口已修改本页，补写未保存。请记下本次改分，刷新页面核对后重新录入。', 'error');
+      return { committed: false, dirty: true, conflict: true };
+    }
     markDirty(run.folderKey, run.fileName, record, 'write_failed', false);
     hooks.setStatus?.('成绩尚未保存，请重试（最新草稿已保留在页面内存与待写队列中）。', 'error');
     return { committed: false, dirty: true, conflict: false };
@@ -297,7 +347,9 @@ export function createCommitCoordinator({
     const samePage = pageToken && isPageTokenCurrent ? isPageTokenCurrent(pageToken) : true;
     if (!samePage) return { restored: false, reason: 'stale_page' };
 
-    if (draft?.previousCacheEntry) {
+    if (run.failureCode === 'GRADE_RECORD_CHANGED') {
+      hooks.restorePreviewMode?.();
+    } else if (draft?.previousCacheEntry) {
       hooks.restoreSnapshot?.(clone(draft.previousCacheEntry), { reason, readOnly: true });
     } else {
       hooks.restorePreviewMode?.();

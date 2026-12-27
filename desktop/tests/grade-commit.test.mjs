@@ -46,6 +46,7 @@ function makeCommitRig({
   postImpl,
   confirmResult = true,
   fetchServerRecordImpl,
+  fetchRegradeSnapshot,
   storeRecord = makeOldRecord(0),
 } = {}) {
   const clock = createFakeClock();
@@ -121,6 +122,7 @@ function makeCommitRig({
 
   const coordinator = createCommitCoordinator({
     writer,
+    fetchRegradeSnapshot,
     getContextIdentity: () => ({ ...context, pageToken: { token: context.pageToken.token } }),
     isPageTokenCurrent: () => pageTokenCurrent,
     getCommitted: () => ({
@@ -206,6 +208,29 @@ function makeFakeRun(runSeq, resultsById = makeResultSet(3)) {
     resultsById,
   };
 }
+
+test('整卷重评检查最新成绩，读取失败不放行，确认只绑定到本次快照', async () => {
+  for (const confirmResult of [false, true]) {
+    const rig = makeCommitRig({
+      storeRecord: null, confirmResult,
+      fetchRegradeSnapshot: async () => ({ record: makeOldRecord(0), version: 'revision-1' }),
+    });
+    const prep = await rig.coordinator.prepareRegrade();
+    assert.deepEqual(rig.events.confirms, [1]);
+    assert.equal(prep.ok, confirmResult);
+    if (prep.ok) {
+      const run = makeFakeRun(1);
+      rig.coordinator.bindRunDraft(run, prep.draft);
+      assert.deepEqual(run.recordGuard, { version: 'revision-1', confirmManualOverwrite: true });
+      rig.coordinator.handleManualOverride('q2', 0);
+      await rig.coordinator.handleWholeRunComplete(run, { persisted: true, recordVersion: 'revision-2' });
+      assert.deepEqual(rig.writerStats.posts[0].record.recordGuard, { version: 'revision-2' });
+    }
+  }
+  const failed = makeCommitRig({ fetchRegradeSnapshot: async () => { throw new Error('read error'); } });
+  assert.equal((await failed.coordinator.prepareRegrade()).reason, 'read_failed');
+  assert.equal(failed.coordinator.isDraftActive(), false);
+});
 
 test('A07 cancel at manual-overwrite confirmation: stays, 0 DELETE, old manual 0 and cache untouched', async () => {
   const rig = makeCommitRig({ confirmResult: false });

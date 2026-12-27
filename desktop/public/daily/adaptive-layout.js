@@ -263,14 +263,16 @@ export function planPageSections(pixels) {
   }
   if (!seams.length) return [{ left: 0, right: w, top: 0, bottom: h }];
   const tiles = [];
+  // Dark ink predicts good seams, not the page boundary. Pale pencil marks
+  // can fall entirely outside the detected ink rectangle.
   for (let j = 0; j <= seams.length; j++) {
     const a = seams[j - 1],
       b = seams[j];
     tiles.push({
-      left,
-      right,
-      top: a ? Math.max(top, a.y - a.overlap) : top,
-      bottom: b ? Math.min(bottom, b.y + b.overlap) : bottom,
+      left: 0,
+      right: w,
+      top: a ? Math.max(0, a.y - a.overlap) : 0,
+      bottom: b ? Math.min(h, b.y + b.overlap) : h,
     });
   }
   return tiles;

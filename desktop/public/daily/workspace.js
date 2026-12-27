@@ -1,8 +1,52 @@
 import { MODE_LABELS } from './decision-view.js';
 import { shortStrategyLabel } from './vision-strategy.js';
 import { isQueued } from './cross-review.js';
+import { isValidNormalizedPoint, positionBlanks } from './output.js';
 
 export const needsTeacher = (b) => b.score == null && !isQueued(b);
+
+// A page may have both queued and teacher-only blanks. Neither is settled,
+// whereas missing print coordinates alone do not hold up the teacher's score.
+export function dailyProgress(pages, records, positions, pairing) {
+  const progress = {
+    graded: 0,
+    settled: 0,
+    teacherPages: 0,
+    teacherBlanks: 0,
+    queuedPages: 0,
+    queuedBlanks: 0,
+    unplacedPages: 0,
+    unplacedBlanks: 0,
+    reviewPages: 0,
+    labels: new Map(),
+  };
+  for (const page of pages) {
+    const rows = positionBlanks(records.get(page.name), positions[page.side]);
+    if (!rows?.length) continue;
+    const queued = rows.filter(isQueued).length;
+    const teacher = rows.filter(needsTeacher).length;
+    const unplaced = rows.filter((b) => !isValidNormalizedPoint([b.x, b.y])).length;
+    const blocked = pairing.blocked && pairing.affected.has(page.paperNumber);
+    if (!queued) progress.graded++;
+    if (!queued && !teacher && !blocked) progress.settled++;
+    if (queued) progress.queuedPages++;
+    if (teacher) progress.teacherPages++;
+    if (unplaced) progress.unplacedPages++;
+    if (queued || teacher || unplaced) progress.reviewPages++;
+    progress.queuedBlanks += queued;
+    progress.teacherBlanks += teacher;
+    progress.unplacedBlanks += unplaced;
+    const label = [
+      blocked && '配对待核',
+      teacher && '分数待核 ' + teacher + ' 空',
+      queued && '等待复核',
+      !blocked && !teacher && !queued && '已定分',
+      unplaced && '待定位',
+    ].filter(Boolean).join(' · ');
+    progress.labels.set(page, label);
+  }
+  return progress;
+}
 
 const panels = {
   Scan: 'scanPanel',
@@ -69,7 +113,7 @@ export function createWorkspace({
     blanks,
     mode,
     busy,
-    records,
+    progress,
     pages,
     ready,
     threshold,
@@ -85,12 +129,7 @@ export function createWorkspace({
     }
     const count = blanks?.filter(needsTeacher).length || 0;
     if (!count) pendingOnly = false;
-    let total = 0,
-      completed = 0;
-    for (const bs of records.values()) {
-      total += bs.filter(needsTeacher).length;
-      if (!bs.some(isQueued)) completed++;
-    }
+    const { settled, teacherPages, teacherBlanks: total, unplacedPages, unplacedBlanks } = progress;
     for (const id of [
       'startPick',
       'pick',
@@ -134,10 +173,20 @@ export function createWorkspace({
     $('ruleBadge').textContent = ready ? $('ruleCount').textContent : '待设置';
     $('showRules').classList.toggle('missing', !!page && !ready);
     $('meter').max = pages.length || 1;
-    $('meter').value = completed;
+    $('meter').value = settled;
+    const done = pages.length > 0 && settled === pages.length;
+    $('dailySettled').textContent =
+      (done ? '定分完成 ' : '已定分 ') + settled + ' / ' + pages.length + ' 页';
+    $('dailySettled').classList.toggle('is-ready', done);
+    $('dailyPending').hidden = !total;
+    $('dailyPending').textContent = '教师待核 ' + teacherPages + ' 页 / ' + total + ' 空';
+    $('dailyUnplaced').hidden = !unplacedBlanks;
+    $('dailyUnplaced').textContent =
+      '待定位 ' + unplacedPages + ' 页 / ' + unplacedBlanks + ' 空';
     $('scoreReview').textContent =
-      '分数待核 ' + total + ' 空' + (total ? ' →' : '');
+      total ? '下一处待核 · ' + total + ' 空 →' : '暂无待核';
     $('scoreReview').disabled = busy || total === 0;
+    $('dailyReviewHint').hidden = !count;
     $('scoreTools').hidden = trial || !blanks;
     $('pendingOnly').textContent = '仅看待核 · ' + count;
     $('pendingOnly').disabled ||= !count;

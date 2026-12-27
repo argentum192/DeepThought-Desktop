@@ -3,6 +3,7 @@ import { generateQuestionRubric } from '../../rubric-generator.mjs';
 import { parseReferenceFile } from '../../reference-files.mjs';
 import { readJsonBody, sendJson } from '../io.mjs';
 import { computeExecutionConfigVersion } from '../../../public/shared/execution-plan.js';
+import { checkGradingPolicy } from '../../../public/shared/grading-policy.js';
 
 function checkVersion(body, config) {
   if (body.expectedConfigVersion &&
@@ -36,6 +37,7 @@ export function registerTemplatesRoutes(router, { store, effectiveFetcher, getBa
     const body = await readJsonBody(req);
     const config = await store.loadConfig();
     checkVersion(body, config);
+    checkGradingPolicy(body, config);
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();

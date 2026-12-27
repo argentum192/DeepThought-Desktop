@@ -1,10 +1,17 @@
 import { gradeSingleQuestion } from '../../grading-service.mjs';
 import { gradePaper } from '../../grade-paper.mjs';
+import { hasModelFailure } from '../../../public/shared/scores.js';
 import { classifyPaperSideWithModel } from '../../side-classifier.mjs';
 import { readJsonBody, sendJson } from '../io.mjs';
+import { checkGradingPolicy } from '../../../public/shared/grading-policy.js';
 
 function paperError(outcome, onlyUngraded) {
   switch (outcome.reason) {
+    case 'record_changed':
+      return {
+        code: 'GRADE_RECORD_CHANGED',
+        error: '本页成绩已变化或人工分未经确认，本次未提交。请重新打开本页核对。',
+      };
     case 'already_graded':
       return {
         code: 'ALREADY_GRADED',
@@ -31,7 +38,7 @@ export function registerGradingRoutes(
 ) {
   // A running older server can serve newer JS without enforcing the write guard.
   router.on('GET', '/api/grade/capabilities', (_req, res) =>
-    sendJson(res, 200, { onlyUngraded: true }),
+    sendJson(res, 200, { onlyUngraded: true, gradingPolicyGuard: true }),
   );
 
   router.on('POST', '/api/paper/classify-side', async (req, res) => {
@@ -70,6 +77,7 @@ export function registerGradingRoutes(
       return sendJson(res, 400, { error: '没有可评分的题目切图' });
 
     const config = await store.loadConfig();
+    checkGradingPolicy(body, config);
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
@@ -91,6 +99,7 @@ export function registerGradingRoutes(
     const outcome = await gradePaperUseCase({
       items,
       onlyUngraded,
+      recordGuard: body.recordGuard ?? null,
       runLimited: onlyUngraded
         ? getBatchLimiter?.(config.grading?.concurrency)
         : undefined,
@@ -135,6 +144,7 @@ export function registerGradingRoutes(
       results: outcome.results,
       persisted: outcome.persisted,
       persistError: outcome.persistError,
+      ...(outcome.recordVersion ? { recordVersion: outcome.recordVersion } : {}),
     });
     return res.end();
   });
@@ -158,6 +168,12 @@ export function registerGradingRoutes(
           ? body.expectedConfigVersion
           : '',
     });
+    if (hasModelFailure(result)) {
+      return sendJson(res, 502, {
+        code: 'MODEL_FAILED',
+        error: '模型请求失败，已保留原成绩、评分依据和人工分。请检查模型连接后重试。',
+      });
+    }
     return sendJson(res, 200, { ok: true, result });
   });
 }

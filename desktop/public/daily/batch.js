@@ -10,7 +10,7 @@ import {
   parseDecisionRules,
   validateDecisionThreshold,
 } from './decision-rules.js';
-import { buildPageKey } from './repository.js';
+import { assertRecordUnchanged, buildPageKey } from './repository.js';
 import {
   checkMapping,
   createCrossReview,
@@ -42,20 +42,20 @@ export function selectGradeTargets({ batch, pages, currentIndex, records }) {
   return current ? [current] : [];
 }
 
-export function assertTargetRules(targets, rulesBySide, mode = 'detail') {
+export function assertTargetRules(targets, rulesBySide) {
   for (const side of new Set(targets.map((p) => p.side))) {
     const text = rulesBySide?.[side];
-    if (!parseRules(text).length) {
+    if (!text?.trim()) {
       throw new Error('请填写' + (DAILY_SIDE_NAMES[side] || side) + '评分表');
     }
-    if (mode === 'fast' || mode === 'smart') {
-      const decisionRules = parseDecisionRules(text);
-      if (
-        decisionRules.length < MIN_DAILY_BLANKS ||
-        decisionRules.length > MAX_DAILY_BLANKS
-      ) {
-        throw new Error('每面请设置 1 至 150 个答题空');
-      }
+    let rules;
+    try {
+      rules = parseDecisionRules(text);
+    } catch (error) {
+      throw new Error((DAILY_SIDE_NAMES[side] || side) + error.message);
+    }
+    if (rules.length < MIN_DAILY_BLANKS || rules.length > MAX_DAILY_BLANKS) {
+      throw new Error('每面请设置 1 至 150 个答题空');
     }
   }
 }
@@ -228,6 +228,7 @@ export async function runDailyGrade({
   const positionsSnapshot = snapshotPositions(positions);
 
   const currentPage = pages[currentIndex];
+  const expectedRecord = batch ? undefined : JSON.stringify(records.get(currentPage?.name) ?? null);
   if (!batch && currentPage && records.has(currentPage.name)) {
     if (!confirm('重评将替换本页结果及人工校正，继续吗？')) {
       return {
@@ -248,7 +249,7 @@ export async function runDailyGrade({
   }
 
   const targets = selectGradeTargets({ batch, pages, currentIndex, records });
-  assertTargetRules(targets, rulesSnapshot, mode);
+  assertTargetRules(targets, rulesSnapshot);
   if (
     mode !== 'detail' &&
     targets.length &&
@@ -313,6 +314,11 @@ export async function runDailyGrade({
         ? buildKey(p, rulesText)
         : buildPageKey(folderSnapshot, p, rulesText);
 
+      // Avoid charging a stale tab. A second check inside the write transaction
+      // protects edits made while the model was working.
+      if (!batch && repository.loadRecord) {
+        assertRecordUnchanged(await repository.loadRecord(requestKey), expectedRecord);
+      }
       onPageStart(p);
       const image = await loadImage(p);
       if (shouldStop()) return;
@@ -358,9 +364,13 @@ export async function runDailyGrade({
         usage.reviewRequested += res?.summary?.reviewRequested ?? 0;
       }
 
+      // Keep the v1 array value and key. The first blank carries the page's
+      // original pairing through manual edits and cross-review updates.
+      if (p.pairing) nextBlanks[0] = { ...nextBlanks[0], pairing: p.pairing };
       // Commit to IndexedDB first; update memory map only after transaction completes.
       const saved = await repository.saveRecord(requestKey, nextBlanks, {
         onlyIfMissing: batch,
+        expectedRecord,
       });
       records.set(p.name, Array.isArray(saved) ? saved : nextBlanks);
       gradedCount += 1;
@@ -370,6 +380,10 @@ export async function runDailyGrade({
       queue?.enqueue(p);
       queue?.pump();
     } catch (error) {
+      if (error?.code === 'DAILY_RECORD_CHANGED') {
+        if (Array.isArray(error.current)) records.set(p.name, error.current);
+        else records.delete(p.name);
+      }
       onError(error, p);
       throw error;
     }

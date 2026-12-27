@@ -132,6 +132,35 @@ test('慢页未完成时立即补位，乱序回包按原页和正反面评分�
   assert.equal(options.records.get('0.jpg')[0].score, 0);
 });
 
+for (const regrade of [false, true]) {
+  test((regrade ? '已确认重评' : '单页初评') + '期间另一窗口改零，事务内拦截过期结果并刷新本页', async () => {
+    const options = batch(1);
+    const indexedDB = makeFakeIndexedDB(new Map());
+    const repository = createDailyRepository({ indexedDB });
+    const teacher = createDailyRepository({ indexedDB });
+    const key = buildPageKey('scan', options.pages[0], options.rulesBySide.front);
+    if (regrade) {
+      await repository.saveRecord(key, result(3).blanks);
+      options.records.set('0.jpg', await repository.loadRecord(key));
+    }
+    const manual = [{ id: '1', max: 10, score: 0, scoreEdited: true }];
+    let confirmations = 0;
+    await assert.rejects(runDailyGrade({
+      ...options,
+      batch: false,
+      repository,
+      confirm() { confirmations++; return true; },
+      async requestGrade() {
+        await teacher.saveRecord(key, manual);
+        return result(8);
+      },
+    }), { code: 'DAILY_RECORD_CHANGED' });
+    assert.equal(confirmations, regrade ? 1 : 0);
+    assert.deepEqual(options.records.get('0.jpg'), manual);
+    assert.deepEqual(await teacher.loadRecord(key), manual);
+  });
+}
+
 for (const stage of ['HTTP 429', 'IndexedDB 写入失败']) {
   test(stage + '，停止派发且等待在途页保存并保留原始错误', async () => {
     const options = batch();

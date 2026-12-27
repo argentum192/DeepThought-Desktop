@@ -9,9 +9,11 @@ function defaultErrorCount(completeEvent) {
   return results.filter((r) => r?.status === 'error' || r?.route === 'error').length;
 }
 
-function formatBaseStatus(totals) {
+export function formatBaseStatus(totals) {
   if (totals.unresolved > 0) {
-    return `评卷完成（${totals.unresolved} 题待核），建议总分 ${totals.earned} / ${totals.max} 分。`;
+    return totals.doneCount === totals.unresolved
+      ? `本页 ${totals.unresolved} 题待核，暂未定分。`
+      : `已得 ${totals.earned} 分，另有 ${totals.unresolved} 题待核。`;
   }
   return `评卷完成：建议总分 ${totals.earned} / ${totals.max} 分（得分率 ${totals.rate !== null && totals.rate !== undefined ? totals.rate.toFixed(1) : '—'}%）。`;
 }
@@ -170,6 +172,7 @@ export function createAutoNextManager({
       stageMode: s2.stageMode,
       queueLength: s2.queueLength,
       remainingUngraded: s2.remainingUngraded,
+      pendingPages: s2.pendingPages,
       completedNormally: true,
       errorCount,
       unresolvedCount: s2.unresolved || 0,

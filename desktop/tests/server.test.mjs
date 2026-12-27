@@ -258,7 +258,7 @@ test('desktop HTTP server handles scanner folder, config, templates, samples, an
     assert.equal(cfgBefore.ui.detailFilter, 'all');
     assert.equal(cfgBefore.scanner.autoNextAfterGrade, false);
     assert.equal(cfgBefore.scanner.autoNextDelaySec, 2);
-    assert.equal(cfgBefore.scanner.autoNextPauseOnUnresolved, false);
+    assert.equal(cfgBefore.scanner.autoNextPauseOnUnresolved, true);
 
     const cfgSaved = await (
       await fetch(`${base}/api/config`, {
@@ -270,7 +270,7 @@ test('desktop HTTP server handles scanner folder, config, templates, samples, an
             sortOrder: 'mtime-asc',
             autoNextAfterGrade: true,
             autoNextDelaySec: 1.5,
-            autoNextPauseOnUnresolved: true,
+            autoNextPauseOnUnresolved: false,
           },
         }),
       })
@@ -279,7 +279,7 @@ test('desktop HTTP server handles scanner folder, config, templates, samples, an
     assert.equal(cfgSaved.scanner.sortOrder, 'mtime-asc');
     assert.equal(cfgSaved.scanner.autoNextAfterGrade, true);
     assert.equal(cfgSaved.scanner.autoNextDelaySec, 1.5);
-    assert.equal(cfgSaved.scanner.autoNextPauseOnUnresolved, true);
+    assert.equal(cfgSaved.scanner.autoNextPauseOnUnresolved, false);
 
     const cfgImmediate = await (
       await fetch(`${base}/api/config`, {

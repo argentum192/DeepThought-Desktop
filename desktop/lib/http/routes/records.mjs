@@ -1,4 +1,9 @@
 import { readJsonBody, sendJson } from '../io.mjs';
+import { gradeRecordVersion } from '../../store/grade-records.mjs';
+
+function recordVersions(records) {
+  return Object.fromEntries(Object.entries(records).map(([name, record]) => [name, gradeRecordVersion(record)]));
+}
 
 export function registerRecordsRoutes(router, { store }) {
   router.on('GET', '/api/folder/index', async (req, res, url) => {
@@ -54,7 +59,12 @@ export function registerRecordsRoutes(router, { store }) {
       '__local__'
     ).trim();
     const records = await store.loadGradeRecords(folderKey);
-    return sendJson(res, 200, { ok: true, folderKey, records });
+    const fileName = url.searchParams.get('fileName')?.trim();
+    if (fileName) {
+      const record = Object.hasOwn(records, fileName) ? records[fileName] : null;
+      return sendJson(res, 200, { ok: true, folderKey, record, version: gradeRecordVersion(record) });
+    }
+    return sendJson(res, 200, { ok: true, folderKey, records, versions: recordVersions(records) });
   });
 
   router.on('POST', '/api/folder/records', async (req, res) => {
@@ -68,10 +78,11 @@ export function registerRecordsRoutes(router, { store }) {
         folderKey,
         count: saved.count,
         records: saved.records,
+        versions: recordVersions(saved.records),
       });
     }
     const record = await store.upsertGradeRecord(folderKey, body.record || body);
-    return sendJson(res, 200, { ok: true, folderKey, record });
+    return sendJson(res, 200, { ok: true, folderKey, record, version: gradeRecordVersion(record) });
   });
 
   router.on('DELETE', '/api/folder/records', async (req, res, url) => {

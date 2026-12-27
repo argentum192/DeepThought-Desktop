@@ -62,6 +62,7 @@ export class ScoreOverlay {
     onFilterChange = () => {},
     onOverrideScore = () => {},
     onRegrade = () => {},
+    isSingleModel = () => false,
     onDeepReview = () => {},
     onPreviewCrop = () => {},
     onSelectChange = () => {},
@@ -79,6 +80,7 @@ export class ScoreOverlay {
     this.onFilterChange = onFilterChange;
     this.onOverrideScore = onOverrideScore;
     this.onRegrade = onRegrade;
+    this.isSingleModel = isSingleModel;
     this.onDeepReview = onDeepReview;
     this.onPreviewCrop = onPreviewCrop;
     this.onSelectChange = onSelectChange;
@@ -317,13 +319,13 @@ export class ScoreOverlay {
           ? Math.min(100 - earnedPct - deductedPct, (unresolvedMax / totals.max) * 100)
           : 0;
 
-      const rateText =
-        totals.rate !== null ? `得分率 ${totals.rate.toFixed(1)}%` : `评分进度 ${donePct}%`;
+      const rateText = totals.rate !== null ? `得分率 ${totals.rate.toFixed(1)}%`
+        : totals.unresolved ? '尚未定分' : `评分进度 ${donePct}%`;
       const deductSummary =
         totals.doneCount === 0
           ? '正在评分…'
           : totals.unresolved > 0
-            ? `扣 ${formatScore(totals.deducted)} 分 · ${totals.unresolved} 题待核`
+            ? `${totals.unresolved} 题待核`
             : totals.deducted === 0 && totals.doneCount === totals.totalCount
               ? '全部满分'
               : `共扣 ${formatScore(totals.deducted)} 分`;
@@ -331,8 +333,9 @@ export class ScoreOverlay {
       this.detailOverviewEl.innerHTML = `
         <div class="overview-score-line">
           <span class="overview-big">
-            <strong>${totals.doneCount > 0 ? formatScore(totals.earned) : '--'}</strong>
-            <small>/ ${formatScore(totals.max)} 分</small>
+            ${totals.rate === null ? '<small>已得</small>' : ''}
+            <strong>${totals.doneCount > totals.unresolved ? formatScore(totals.earned) : '--'}</strong>
+            <small>${totals.rate === null ? '' : '/ ' + formatScore(totals.max)} 分</small>
           </span>
           <span class="overview-sub">${escapeHtml(rateText)} · ${escapeHtml(deductSummary)}</span>
         </div>
@@ -405,6 +408,7 @@ export class ScoreOverlay {
 
   _cardContext() {
     return {
+      singleModel: this.isSingleModel(),
       selectedId: this.selectedId,
       compact: this.compact,
       openDetails: this.openDetails,

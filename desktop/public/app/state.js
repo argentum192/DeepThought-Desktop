@@ -23,9 +23,10 @@ export function createInitialState() {
       files: [], // [{ name, size, mtimeMs, mimeType, url }]
     },
     localQueue: [], // [{ id, name, file, size, mtimeMs }] when user imports multiple files locally
-    queueFilter: "all", // 'all' | 'ungraded' | 'graded'
+    queueFilter: "all", // 'all' | 'ungraded' | 'graded' | 'pending' | 'finalized'
     queueViewMode: "grouped", // 'grouped' | 'flat'
     queueCollapsed: false,
+    queuePaneUserSet: false,
     activeSourceKind: "none", // 'none' | 'folder' | 'local' | 'sample'
     activeFileKey: "",
     activeFileName: "",

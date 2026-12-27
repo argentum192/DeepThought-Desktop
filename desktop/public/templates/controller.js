@@ -212,16 +212,30 @@ export function createTemplatesController({
       return { ok: false, reason: 'no_canvas' };
     }
     const startDraft = model.editingTemplate;
+    const configVersion = model.config?.configVersion;
+    const paperCanvas = model.tplPaperCanvas;
+    const revision = canvasRevision;
+    const questions = tplEditor.questions;
+    const original = JSON.stringify(questions);
+    const stillCurrent = () => model.editingTemplate === startDraft &&
+      revision === canvasRevision && model.tplPaperCanvas === paperCanvas &&
+      tplEditor.questions === questions && JSON.stringify(questions) === original;
     const btn = ui.get('btnTplAiDetect');
     ui.setDisabled('btnTplAiDetect', true);
     ui.setText('btnTplAiDetect', 'AI 识别中…');
     try {
-      const img = exportJpeg(model.tplPaperCanvas, { maxSide: 2000, quality: 0.9 });
-      const res = await postJson('/api/layout/detect', { image: img });
+      const img = exportJpeg(paperCanvas, { maxSide: 2000, quality: 0.9 });
+      const res = await postJson('/api/layout/detect', {
+        image: img, ...(configVersion ? { expectedConfigVersion: configVersion } : {}),
+      });
+      if (!stillCurrent()) {
+        if (model.editingTemplate === startDraft) hooks.setStatus?.('底图或题目已修改，已忽略旧识别结果。', 'warn');
+        return { ok: false, staleView: true, reason: 'draft_changed' };
+      }
       if (!res.questions?.length) {
         alertUser('AI 未识别出题目框，请手动拖动绘制。');
       } else {
-        if (res.paperTitle && startDraft && !startDraft.name) {
+        if (res.paperTitle && startDraft && !startDraft.name && !ui.get('tplNameInput')?.value) {
           ui.setVal('tplNameInput', res.paperTitle);
         }
         tplEditor.setQuestions(res.questions);
@@ -229,7 +243,7 @@ export function createTemplatesController({
       }
       return { ok: true, response: res };
     } catch (err) {
-      alertUser(`AI 自动切题失败：${err.message}`);
+      if (stillCurrent()) alertUser(`AI 自动切题失败：${err.message}`);
       return { ok: false, reason: 'error', error: err };
     } finally {
       if (btn) {
@@ -271,9 +285,11 @@ export function createTemplatesController({
       return { ok: false, reason: 'no_canvas' };
     }
     syncInspector();
-    const capturedTemplateId = model.editingTemplate?.id || '';
-    const capturedQuestionId = q.id;
-    const capturedQ = q;
+    const draft = model.editingTemplate;
+    const capturedTemplateId = draft?.id || '';
+    const original = JSON.stringify(q);
+    const revision = canvasRevision;
+    const configVersion = model.config?.configVersion;
     const capturedOpts = refStore.getOptions(capturedTemplateId);
     const payload = serializeRubricGenPayload(structuredClone(capturedOpts));
     const extraDesc = describeRubricGenExtras(capturedOpts);
@@ -292,18 +308,24 @@ export function createTemplatesController({
 
     try {
       const fullPaperImage = exportJpeg(paperCanvas, { maxSide: 2000, quality: 0.88 });
-      const body = buildRubricRequestBody(capturedQ, fullPaperImage, paperCanvas, payload);
+      const body = buildRubricRequestBody(q, fullPaperImage, paperCanvas, payload);
+      if (configVersion) body.expectedConfigVersion = configVersion;
       const res = await postJson('/api/rubric/generate', body);
-      applyRubricResult(capturedQ, res);
-
-      const sameTemplate = model.editingTemplate?.id === capturedTemplateId;
+      const sameTemplate = model.editingTemplate === draft;
+      if (revision !== canvasRevision || paperCanvas !== model.tplPaperCanvas ||
+          JSON.stringify(q) !== original || (sameTemplate && !tplEditor.questions.includes(q))) {
+        if (sameTemplate && tplEditor.getSelected() === q) {
+          ui.setText('qRubricGenStatus', '底图或本题已修改，已保留当前内容。');
+        }
+        return { ok: false, staleView: true, reason: 'question_changed' };
+      }
+      // The original draft may still exist off-screen. Never retarget by id.
+      applyRubricResult(q, res);
       if (sameTemplate) {
-        const liveQ = tplEditor.questions.find((x) => x.id === capturedQuestionId);
-        if (liveQ && liveQ !== capturedQ) applyRubricResult(liveQ, res);
         tplEditor.render();
         if (model.editingTemplate) model.editingTemplate.questions = tplEditor.questions;
-        if (tplEditor.getSelected()?.id === capturedQuestionId) {
-          view.renderInspector(liveQ || capturedQ);
+        if (tplEditor.getSelected() === q) {
+          view.renderInspector(q);
           ui.setHidden('qRubricGenStatus', false);
           const refNote = res.referenceFileCount ? `，已结合 ${res.referenceFileCount} 份参考文件` : '';
           ui.setText(
@@ -311,11 +333,11 @@ export function createTemplatesController({
             `已由二轮复核模型 ${res.modelId} 生成（${(res.elapsedMs / 1000).toFixed(1)}s${refNote}），请核对无误后点击“保存模板”。`,
           );
         }
-        hooks.setStatus?.(`第 ${capturedQ.question} 题评分细则已由 ${res.modelId} 自动生成`, 'ok');
+        hooks.setStatus?.(`第 ${q.question} 题评分细则已由 ${res.modelId} 自动生成`, 'ok');
       }
       return { ok: true, staleView: !sameTemplate, response: res };
     } catch (err) {
-      if (model.editingTemplate?.id === capturedTemplateId) {
+      if (model.editingTemplate === draft && tplEditor.getSelected() === q) {
         ui.setHidden('qRubricGenStatus', false);
         ui.setText('qRubricGenStatus', `生成失败：${err.message}`);
       }

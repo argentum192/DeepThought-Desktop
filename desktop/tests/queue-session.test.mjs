@@ -152,6 +152,26 @@ function itemFor(name, mtimeMs = 1100, key = `folder:${name}`) {
   return { name, key, mtimeMs, size: 10, url: `/api/folder/image?name=${name}`, sourceKind: 'folder' };
 }
 
+test('重选同一目录重新载入人工零分，读取失败时不自动打开未核实的试卷', async () => {
+  let reads = 0;
+  const listing = makeListing('A');
+  const { session, state, events } = makeHarness({
+    getJson: async () => {
+      if (++reads === 4) throw new Error('disk busy');
+      return { records: { '卷1.jpg': { fileName: '卷1.jpg', questions: [{ manualScore: 0 }] } } };
+    },
+    postJson: async () => ({ folder: listing }),
+  });
+  await session.applyFolderListing(listing, { autoOpenFirst: true });
+  assert.equal(await session.openFolderByPath('A'), true);
+  assert.equal(await session.pickFolderViaDialog(), true);
+  assert.equal(state.gradeRecords['卷1.jpg'].questions[0].manualScore, 0);
+  assert.equal(reads, 3);
+  assert.equal(await session.pickFolderViaDialog(), false);
+  assert.deepEqual(events.bitmapsSet.map((f) => f.name), ['卷2.jpg', '卷2.jpg', '卷2.jpg']);
+  assert.match(events.status.at(-1)[0], /未能读取/);
+});
+
 test('A03 mergeFolderRecords keeps newer local edit over stale GET and overlays writer pending records', () => {
   const current = {
     '卷1.jpg': { fileName: '卷1.jpg', updatedAt: '2026-12-23T10:00:05.000Z', questions: [{ id: 'q1', score: 3, manualScore: 0 }] },
@@ -456,6 +476,25 @@ test('A03 select and pick POSTs serialized in user order; cancelled pick preserv
   assert.ok(postOrder.length >= 2 && postOrder.length <= 3);
   assert.equal(postOrder[0][0], '/api/folder/pick');
   assert.equal(postOrder[postOrder.length - 1][1], 'A');
+});
+
+test('真实目录、本地导入与从示例返回时隔离演示选择，保留队列已有人工分', async () => {
+  const { session, state, hooks, events } = makeHarness();
+  let choice;
+  hooks.prepareRealTemplates = () => { choice = 'real'; };
+  hooks.selectSampleTemplate = () => { choice = 'demo'; };
+  await session.applyFolderListing(makeListing('folder'), { autoOpenFirst: true });
+  assert.equal(choice, 'real');
+  state.gradeRecords['卷1.jpg'] = { fileName: '卷1.jpg', questions: [{ manualScore: 0 }] };
+  assert.equal(await session.loadSamplePaper(), true);
+  assert.equal(choice, 'demo');
+  assert.equal(state.gradeRecords['卷1.jpg'].questions[0].manualScore, 0);
+  await session.openQueueItem(hooks.getActiveQueueFiles()[1], { autoGrade: true });
+  assert.equal(choice, 'real');
+  assert.equal(events.graded, 0);
+  await session.loadSamplePaper();
+  await session.loadLocalPaperFiles([{ name: 'local.jpg', type: 'image/jpeg', size: 1, lastModified: 123 }]);
+  assert.equal(choice, 'real');
 });
 
 test('A03 loadLocalPaperFiles and loadSamplePaper invalidate old page tokens and stale sample bitmap closes', async () => {

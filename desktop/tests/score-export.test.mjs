@@ -46,6 +46,44 @@ const templates = [
   },
 ];
 
+test('同号题优先给保留的 ID 分配列，历史满分不同则单列，人工零分仍参与统计', () => {
+  const kept = { id: 'keep', question: '1', maxScore: 1, score: 1 };
+  const other = { ...kept, id: 'new', maxScore: 3 };
+  const report = buildMergedScoreReport({
+    files: [{ name: 'a' }, { name: 'b' }], firstSide: 'single',
+    templates: [{ id: 'f', questions: [kept, other] }], frontTemplateId: 'f',
+    gradeRecords: {
+      a: { questions: [{ ...other, id: 'old', score: 3 }, kept] },
+      b: { questions: [{ ...kept, manualScore: 0 }, { ...other, maxScore: 4, score: 4 }] },
+    },
+  });
+  assert.deepEqual(report.columns.map((c) => c.maxScore), [1, 3, 4]);
+  assert.deepEqual(report.columns.map((c) => report.stats.questionAverages[c.key].avg), [0.5, 3, 4]);
+  assert.deepEqual(report.papers.map((p) => p.totalScore), [4, 4]);
+});
+
+test('旧记录超满分时阻止导出并标出文件和题号，修正后可以导出', () => {
+  const q = { id: 'q', question: '42', maxScore: 3, score: 2, manualScore: 4 };
+  const input = { files: [{ name: 'bad.png' }], gradeRecords: { 'bad.png': { questions: [q] } } };
+  assert.throws(() => buildMergedScoreReport(input), /bad\.png.*42.*修正/);
+  q.manualScore = 0;
+  assert.equal(buildMergedScoreReport(input).papers[0].totalScore, 0);
+});
+
+test('整卷 CSV 对公式前缀的题号、文件名和待核字段强制文本，数字不加引号', () => {
+  for (const text of ['=1+1', '+1', '-1', '@x']) {
+    const name = '\t' + text + ',".png';
+    const q = { id: 'q', question: text, maxScore: 3, score: null };
+    const report = buildMergedScoreReport({
+      firstSide: 'single', files: [{ name }], gradeRecords: { [name]: { questions: [q] } },
+    });
+    const [header, row] = exportReportToCsv(report).split('\r\n');
+    assert.ok(header.includes(",'" + text + ' (3分)'));
+    assert.ok(row.includes(",3,,待核,'" + text + ','));
+    assert.ok(row.endsWith(`"'${name.replaceAll('"', '""')}"`));
+  }
+});
+
 test('buildMergedScoreReport pairs Front + Back by scan order despite legacy codes, honors manual overrides, and computes class stats', () => {
   const files = [
     { name: 'scan_001.jpg' }, // 046 back

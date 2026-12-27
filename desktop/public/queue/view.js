@@ -9,6 +9,9 @@ export function syncQueuePaneUi({ hasQueue, collapsed, getElement }) {
     const btn = getElement(btnId);
     if (!btn) continue;
     btn.hidden = !hasQueue;
+    btn.setAttribute?.('aria-expanded', String(showPane));
+    btn.setAttribute?.('aria-controls', 'folderQueuePane');
+    btn.title = showPane ? '收起扫描件列表' : '展开扫描件列表、核对首卷、并行批阅或导出成绩';
     btn.classList.toggle('active', showPane);
     btn.textContent = showPane ? '收起列表' : '待阅列表';
   }
@@ -42,14 +45,16 @@ export function renderQueueChrome({
     progressTextEl.textContent = folder.missing
       ? folder.error || ''
       : `已评 ${model.gradedCount} / ${model.queueLength} 页 · 共 ${model.paperCount} 份`;
+    progressTextEl.title = '已评包含待核页。所有题目都有有效分数后，该页计入已定分。';
   }
 
   if (filterBarEl?.querySelectorAll) {
     for (const btn of filterBarEl.querySelectorAll('[data-qfilter]')) {
       const key = btn.dataset.qfilter;
       btn.classList.toggle('active', filter === key);
-      const count = key === 'all' ? model.queueLength : key === 'graded' ? model.gradedCount : model.ungradedCount;
-      const label = key === 'all' ? '全部' : key === 'graded' ? '已评' : '未评';
+      btn.setAttribute?.('aria-selected', String(filter === key));
+      const count = key === 'all' ? model.queueLength : model[key + 'Count'];
+      const label = { all: '全部', graded: '已评', ungraded: '未评', pending: '待核', finalized: '已定分' }[key];
       btn.textContent = `${label} (${count})`;
     }
   }
@@ -70,7 +75,7 @@ function makeFlatItemNode(doc, row, gradingBusy, onOpenItem) {
     badgeCls = 'qbadge-busy';
   } else if (cached) {
     if (cached.totals.unresolved > 0) {
-      badgeText = `${cached.totals.earned}/${cached.totals.max} 待核`;
+      badgeText = `${cached.totals.unresolved} 题待核`;
       badgeCls = 'qbadge-warn';
     } else if (cached.totals.earned >= cached.totals.max && cached.totals.max > 0) {
       badgeText = `${cached.totals.earned}/${cached.totals.max}`;
@@ -118,7 +123,7 @@ function makeGroupCard(doc, group, activeFileKey, gradingBusy, onOpenItem) {
   codeBtn.className = 'qpc-code-btn';
   codeBtn.textContent = `#${group.code}`;
   codeBtn.title = '点击打开此试卷首页';
-  codeBtn.addEventListener('click', () => onOpenItem(group.frontItem || group.backItem || group.members[0]));
+  codeBtn.addEventListener('click', () => onOpenItem(group.firstMatch || group.members[0]));
 
   const statusEl = doc.createElement('span');
   statusEl.className = group.statusComplete ? 'qpc-status tone-ok' : 'qpc-status tone-warn';
@@ -129,7 +134,7 @@ function makeGroupCard(doc, group, activeFileKey, gradingBusy, onOpenItem) {
     totalEl.className = `qpc-total${group.unresolvedSum > 0 || group.earnedSum < group.maxSum ? ' is-deduct' : ''}`;
     totalEl.textContent =
       group.unresolvedSum > 0
-        ? `${group.earnedSum}/${group.maxSum} 待核`
+        ? `${group.unresolvedSum} 题待核`
         : `${group.earnedSum}/${group.maxSum}`;
   } else {
     totalEl.className = 'qpc-total is-wait';
@@ -160,7 +165,8 @@ function makeGroupCard(doc, group, activeFileKey, gradingBusy, onOpenItem) {
     const isAct = item.key === activeFileKey;
     sb.className = `qpc-side-btn${isAct ? ' active' : ''}${cached ? ' is-graded' : ''}`;
     sb.title = item.name;
-    const scText = isAct && gradingBusy ? '评分中' : cached ? `${cached.totals.earned}/${cached.totals.max}` : '待评';
+    const scText = isAct && gradingBusy ? '评分中' : cached?.totals.unresolved > 0
+      ? '待核' : cached ? `${cached.totals.earned}/${cached.totals.max}` : '待评';
     const s1 = doc.createElement('span');
     s1.textContent = label;
     const s2 = doc.createElement('span');
@@ -218,7 +224,11 @@ export function renderQueueList({
     return;
   }
   if (!model.visible.length) {
-    appendMessage(filter === 'ungraded' ? '本目录所有试卷均已批阅完成！' : '暂无已批阅试卷。');
+    appendMessage({
+      ungraded: model.pendingCount ? `没有未评页，另有 ${model.pendingCount} 页待核。` : '所有页面已定分。',
+      pending: '当前列表没有待核页。',
+      finalized: '暂无已定分页。',
+    }[filter] || '暂无已批阅试卷。');
     return;
   }
 

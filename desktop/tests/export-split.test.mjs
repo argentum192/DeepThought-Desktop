@@ -64,6 +64,12 @@ test('C06 report golden snapshot: report objects match deep-equal across 5 synth
     }
     const fromEntry = entryBuildReport(input);
     const fromReportMod = reportMod.buildMergedScoreReport(input);
+    for (const paper of fromEntry.papers) {
+      for (const column of fromEntry.columns) {
+        const cell = paper.questionScores[column.key];
+        if (cell) assert.equal(cell.maxScore, column.maxScore, 'historical scores must match the column scale');
+      }
+    }
     assert.equal(typeof fromEntry.generatedAt, 'string');
     assert.ok(!Number.isNaN(Date.parse(fromEntry.generatedAt)));
     fromEntry.generatedAt = '<ISO_TIMESTAMP>';

@@ -1,6 +1,7 @@
 import { createBindingCollector, handleShellKeydown } from "../shell.js";
 import { normalizeAutoNextDelaySec } from "../auto-switch.js";
 import { bindPaperBatch } from "./paper-batch-panel.js";
+import { bindWorkbenchControls } from "./workbench-controls.js";
 
 export function createShellGroups(deps) {
   const {
@@ -50,12 +51,20 @@ export function createShellGroups(deps) {
         bind: ({ win, doc }) => navigation.bind(win, doc),
       },
       {
+        name: "workbench-controls",
+        bind: ({ win }) => bindWorkbenchControls(deps, win),
+      },
+      {
         name: "queue-templates-select",
         bind: () => {
           const c = createBindingCollector();
           c.on($("activeTemplateSelect"), "change", async () => {
             const id = $("activeTemplateSelect").value;
-            await configClient.patch({ activeTemplateId: id });
+            try {
+              await deps.firstPaper.saveSelection({ activeTemplateId: id });
+            } catch (err) {
+              setStatus("保存模板选择失败，请重新核对。" + err.message, "error");
+            }
             renderPaperMetaStrip();
             if (id === "__auto_match__" && state.paperCanvas)
               analyzeActivePaper();
@@ -63,7 +72,11 @@ export function createShellGroups(deps) {
             updateAppStatusBadge();
           });
           const persistAutoMatchSettings = async (patch) => {
-            await configClient.patch({ scanner: patch });
+            try {
+              await deps.firstPaper.saveSelection({ scanner: patch });
+            } catch (err) {
+              setStatus("扫描设置未保存，已恢复原设置。" + err.message, "error");
+            }
             renderPaperMetaStrip();
             if (state.paperCanvas) analyzeActivePaper();
             renderFolderQueue();
@@ -288,7 +301,13 @@ export function createShellGroups(deps) {
       },
       {
         name: "batch-grading",
-        bind: () => bindPaperBatch(deps),
+        bind: () => {
+          const c = createBindingCollector();
+          c.add(bindPaperBatch(deps));
+          c.on($("btnCheckFirstPaper"), "click", () => deps.firstPaper.ensure({ force: true }));
+          c.add(() => deps.firstPaper?.cancel());
+          return () => c.dispose();
+        },
       },
       {
         name: "keyboard-shortcuts",
@@ -302,7 +321,7 @@ export function createShellGroups(deps) {
               queueLength: getActiveQueueFiles().length,
               dialogsOpen: Boolean(
                 $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open ||
-                $("paperBatchDialog")?.open,
+                $("paperBatchDialog")?.open || $("firstPaperDialog")?.open,
               ),
               activeElementTag: doc.activeElement?.tagName,
               targetTag: e.target?.tagName,

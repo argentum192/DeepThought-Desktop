@@ -1,5 +1,6 @@
 import { normalizeConcurrency, runConcurrent } from '../shared/concurrency.js';
 import { buildExecutionPlan } from '../shared/execution-plan.js';
+import { gradingPolicySnapshot } from '../shared/grading-policy.js';
 import {
   AI_AUTO_TEMPLATE,
   resolveActiveTemplate,
@@ -53,12 +54,13 @@ export function planPaperBatch({
     folderKey,
     concurrency: normalizeConcurrency(config.grading?.concurrency),
     expectedConfigVersion: plan.configVersion,
+    expectedGradingPolicy: gradingPolicySnapshot(config),
     padding: scanner.cropPadding ?? 0.012,
     pauseOnUnresolved: Boolean(scanner.autoNextPauseOnUnresolved),
   };
 }
 
-async function loadScan(page, folderKey, rotation) {
+export async function loadScan(page, folderKey, rotation, { signal, maxSide = 0 } = {}) {
   let blob = page.file;
   if (page.sourceKind === 'folder') {
     const query = new URLSearchParams({
@@ -67,6 +69,7 @@ async function loadScan(page, folderKey, rotation) {
     });
     const response = await fetch(
       page.url + (page.url.includes('?') ? '&' : '?') + query,
+      { signal },
     );
     if (!response.ok) throw new Error((await response.json()).error);
     blob = await response.blob();
@@ -76,7 +79,8 @@ async function loadScan(page, folderKey, rotation) {
   }
   const bitmap = await createImageBitmap(blob);
   try {
-    return renderPaperToCanvas(bitmap, null, { rotation });
+    signal?.throwIfAborted();
+    return renderPaperToCanvas(bitmap, null, { rotation, maxSide });
   } finally {
     bitmap.close();
   }
@@ -96,7 +100,7 @@ export async function runPaperBatch(
     onProgress = () => {},
   },
 ) {
-  const { folderKey, jobs, expectedConfigVersion, concurrency } = plan;
+  const { folderKey, jobs, expectedConfigVersion, expectedGradingPolicy, concurrency } = plan;
   const progress = {
     total: jobs.length,
     saved: 0,
@@ -132,6 +136,7 @@ export async function runPaperBatch(
                 folderKey,
                 sourceFile: page.name,
                 expectedConfigVersion,
+                expectedGradingPolicy,
                 onlyUngraded: true,
               })
             ).questions;
@@ -160,6 +165,7 @@ export async function runPaperBatch(
             templateName: template?.name || 'AI 自动切分试卷',
             onlyUngraded: true,
             expectedConfigVersion,
+            expectedGradingPolicy,
             items,
           },
         });

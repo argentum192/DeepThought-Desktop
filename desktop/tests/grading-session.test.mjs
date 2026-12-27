@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGradingSession } from '../public/grading/session.js';
-import { ScoreOverlay } from '../public/overlay.js';
+import { ScoreOverlay, buildScoreOptions } from '../public/overlay.js';
 
 function inputItems() {
   return [
@@ -10,6 +10,24 @@ function inputItems() {
     { questionDef: { id: 'q3', question: '3', maxScore: 5, box: { x: 0, y: 0.7, w: 1, h: 0.2 } }, image: 'data:image/png;base64,C' },
   ];
 }
+
+test('旧模板满分不能整除步长时不产生超分按钮，越界改分不触发保存', () => {
+  assert.deepEqual(buildScoreOptions(3, 2), [0, 2, 3]);
+  assert.deepEqual(buildScoreOptions(0.5, 1), [0, 0.5]);
+  assert.deepEqual(buildScoreOptions(2, 0.5), [0, 0.5, 1, 1.5, 2]);
+  const overrides = [];
+  const overlay = new ScoreOverlay({
+    layerEl: null,
+    popoverEl: null,
+    storage: null,
+    onOverrideScore: (id, score) => overrides.push([id, score]),
+  });
+  overlay.setQuestions(inputItems());
+  overlay.setManualScore('q2', 0);
+  for (const score of [-1, 4, NaN, Infinity]) overlay.setManualScore('q2', score);
+  assert.deepEqual(overrides, [['q2', 0]]);
+  assert.equal(overlay.items[1].manualScore, 0);
+});
 
 test('B04.1 session data methods update rows and computeTotals delegates shared semantics', () => {
   const session = createGradingSession();

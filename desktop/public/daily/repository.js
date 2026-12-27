@@ -59,6 +59,17 @@ function snapshotKey(key) {
   return key.map((v) => v);
 }
 
+// Daily records are plain JSON arrays, including pre-versioned legacy rows.
+// Compare exactly what the teacher saw, including manual positions and review state.
+export function assertRecordUnchanged(current, expected) {
+  if (JSON.stringify(current ?? null) !== expected) {
+    throw Object.assign(
+      new Error("本页成绩已在其他窗口变更。本次未覆盖，已刷新本页，请核对后再决定是否重评。"),
+      { code: "DAILY_RECORD_CHANGED", current },
+    );
+  }
+}
+
 export function createDailyRepository({
   indexedDB: injectedIdb = null,
   dbName = DAILY_DB_NAME,
@@ -133,12 +144,19 @@ export function createDailyRepository({
       });
     },
 
-    async saveRecord(key, value, { onlyIfMissing = false } = {}) {
-      if (onlyIfMissing) {
+    async saveRecord(key, value, { onlyIfMissing = false, expectedRecord } = {}) {
+      if (onlyIfMissing || expectedRecord !== undefined) {
         // Another tab may have saved a manual correction after batch selection.
         // Resolve the conflict in the same read/write transaction as the put.
         const [saved] = await this.updateRecords([
-          { key, update: (current) => current ?? value },
+          {
+            key,
+            update(current) {
+              if (onlyIfMissing) return current ?? value;
+              assertRecordUnchanged(current, expectedRecord);
+              return value;
+            },
+          },
         ]);
         return saved;
       }

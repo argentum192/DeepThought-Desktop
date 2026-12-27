@@ -1,0 +1,155 @@
+.workspace-hint {
+  display: none;
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #475569;
+}
+@media (min-width: 901px) and (max-width: 1080px) {
+  .view-grade .workbench-heading .tpl-picker > span {
+    display: none;
+  }
+}
+.view-grade:has(#stageEmptyHint:not([hidden])):has(#btnToggleQueuePane[hidden]) .workspace-hint {
+  display: block;
+}
+#cropPaddingPercent {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.queue-head {
+  gap: 5px;
+  padding: 9px;
+}
+.queue-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.qfilter-chip {
+  grid-column: span 2;
+  padding-inline: 1px;
+  white-space: normal;
+  min-height: 26px;
+}
+.qfilter-chip:is([data-qfilter="pending"], [data-qfilter="finalized"]) {
+  grid-column: span 3;
+}
+.qfilter-chip[data-qfilter="pending"]:not(.active), #btnNextPending {
+  color: #8e4c09;
+  border-color: #f0cf9a;
+  background: #fff8eb;
+}
+#btnNextPending:hover {
+  background: #ffedcf;
+}
+.queue-foot {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 6px;
+  padding: 8px;
+  max-height: 47%;
+  overflow: auto;
+}
+.queue-foot .fold,
+#btnOpenExportQueue {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.queue-foot .queue-export-btn {
+  padding-inline: 2px;
+}
+.queue-foot .fold summary {
+  padding: 3px;
+}
+#gradedControlsBar:has(#btnNextPending:not([hidden])) #gradeStatsStrip {
+  display: none;
+}
+@media (min-width: 901px) and (max-width: 1400px), (min-width: 901px) and (max-height: 760px) {
+  .view-grade .stage-bar {
+    padding: 6px 12px;
+    gap: 6px 10px;
+  }
+  .view-grade .bar-group {
+    gap: 6px;
+  }
+  .view-grade .stage-bar .btn {
+    padding: 6px 9px;
+  }
+  .score-detail-pane {
+    width: clamp(348px, 32vw, 422px);
+    flex-basis: clamp(348px, 32vw, 422px);
+  }
+  .detail-pane-head {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .detail-overview .overview-score-line {
+    display: none;
+  }
+  .detail-overview {
+    padding: 6px 8px;
+  }
+  .folder-queue-pane {
+    flex-basis: 226px;
+    width: 226px;
+    overflow-y: auto;
+  }
+  .queue-list {
+    min-height: 82px;
+  }
+  .queue-head, .queue-foot {
+    padding: 6px 8px;
+    gap: 4px;
+  }
+}
+@media (max-width: 1200px), (max-height: 680px) {
+  #gradeStatsStrip, #detailOverviewBar {
+    display: none;
+  }
+  .detail-paper-meta {
+    overflow-wrap: anywhere;
+  }
+  .detail-pane-title-row > div:first-child {
+    min-width: 0;
+  }
+  .detail-pane-title-row h2 {
+    font-size: 14px;
+  }
+}
+@media (min-width: 901px) and (max-width: 1200px), (min-width: 901px) and (max-height: 680px) {
+  .topbar {
+    min-height: 48px;
+    padding: 4px 12px;
+    gap: 12px;
+  }
+  .topbar .model-link {
+    display: inline-flex;
+    max-width: 21vw;
+  }
+  .topbar .nav-tab {
+    padding-inline: 9px;
+  }
+  .view-grade .stage-bar .btn, #gradedControlsBar .total-score-card {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  #gradedControlsBar kbd {
+    display: none;
+  }
+  #gradedControlsBar .total-num {
+    font-size: 20px;
+  }
+  .view-grade .workbench-heading {
+    gap: 7px;
+  }
+  .view-grade .tpl-picker select {
+    max-width: 24vw;
+  }
+  .view-grade .folder-path-chip {
+    max-width: 20vw;
+  }
+  .view-grade .stage-bar .bar-group {
+    gap: 4px;
+  }
+}

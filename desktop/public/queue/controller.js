@@ -21,7 +21,7 @@ export function createQueueController({
   let disposed = false;
 
   function setFilter(filter) {
-    state.queueFilter = filter === 'graded' || filter === 'ungraded' ? filter : 'all';
+    state.queueFilter = ['graded', 'ungraded', 'pending', 'finalized'].includes(filter) ? filter : 'all';
     hooks.renderQueue?.();
     return state.queueFilter;
   }
@@ -39,6 +39,7 @@ export function createQueueController({
   }
 
   function toggleCollapsed() {
+    state.queuePaneUserSet = true;
     state.queueCollapsed = !state.queueCollapsed;
     hooks.syncPaneUi?.();
     return state.queueCollapsed;
@@ -67,9 +68,13 @@ export function createQueueController({
           return true;
         }
       }
+      const current = getActiveQueueFiles();
+      const pending = current.filter((f) => getCachedEntryForQueueItem(f)?.totals?.unresolved > 0).length;
       hooks.setStatus?.(
-        `当前列表全部 ${queue.length} 份试卷均已批阅完成！可等待扫描仪保存新试卷或更换扫描文件夹。`,
-        'ok',
+        pending
+          ? `已评 ${current.length} 页，仍有 ${pending} 页待核。点击“下一处待核”继续核分。`
+          : `当前列表 ${current.length} 页均已批阅完成。可等待新扫描件或更换扫描文件夹。`,
+        pending ? 'info' : 'ok',
       );
       return false;
     }

@@ -16,6 +16,20 @@ import {
 } from '../engine/adapters/models/chat-compatible.js';
 import { buildExecutionPlan } from '../public/shared/execution-plan.js';
 
+// A configured slot may still be text-only or have failed an image probe.
+export function requireVisionModel(providerConfig, requestedModel) {
+  const plan = buildExecutionPlan(providerConfig);
+  const model = requestedModel || plan.capabilities.primaryVisionModel;
+  if (!plan.ready || !plan.capabilities.generativeVisionModels.includes(model)) {
+    const reason = plan.missingCapabilities.join('；') || '未找到可用的生成式视觉模型';
+    throw Object.assign(new Error(`${reason}。本次未发送图片。`), {
+      code: 'CAPABILITY_MISSING',
+      statusCode: 409,
+    });
+  }
+  return model;
+}
+
 export async function requestVisionJson({
   image,
   attachments = [],
@@ -56,6 +70,7 @@ export async function requestVisionJson({
         `Decisions 分类模型（${modelId}）不支持版面切题定位，请先在复核模型中配置生成式视觉模型`,
       );
     }
+    requireVisionModel(providerConfig, modelId);
     const useThinking = supportsThinkingLevel(modelId);
 
     const images = [{ mimeType, data: base64Data }, ...attachments];
@@ -139,15 +154,7 @@ export async function requestVisionJson({
     }
   }
 
-  const modelId =
-    singlePassModel ||
-    buildExecutionPlan(providerConfig).capabilities.primaryVisionModel ||
-    validated.models.review;
-  if (isDecisionsModel(modelId) && active === 'google') {
-    throw new Error(
-      `模型（${modelId}）不支持看图生成 JSON，请配置生成式视觉模型`,
-    );
-  }
+  const modelId = requireVisionModel(providerConfig, singlePassModel);
 
   const contentParts = [{ text: userPrompt }];
   const allImages = [{ mimeType, data: base64Data }, ...attachments];

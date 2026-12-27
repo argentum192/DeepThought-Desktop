@@ -67,6 +67,50 @@ test('B01 buildGradeRecordFromOverlay preserves required fields and never writes
   assert.equal(buildGradeRecordFromOverlay({ fileName: 'a.jpg', sourceKind: 'folder', items: [] }), null);
 });
 
+test('恢复重复题号预留精确 ID，只按顺序使用剩余细则，每题至多匹配一次', () => {
+  const template = {
+    id: 't',
+    questions: ['a', 'b', 'c'].map((id, index) => ({
+      id,
+      question: '1',
+      rubric: '规则' + id,
+      taskPackId: 'pack-' + id,
+      scoringPoints: [{ id }],
+      box: { x: 0, y: index * 0.2, w: 0.9, h: 0.1 },
+    })),
+  };
+  const record = {
+    templateId: 't',
+    questions: [
+      { id: 'old', question: '1', score: 1 },
+      { id: 'b', question: '1', score: 2 },
+      { id: 'a', question: '1', score: 3, manualScore: 0 },
+      { question: '1', score: 0 },
+    ],
+  };
+  const restore = () => buildRestorePlan({ fromPersistedRecord: true, record }, { templates: [template] });
+  const plan = restore();
+  assert.deepEqual(
+    plan.items.map((i) => i.questionDef.rubric),
+    ['规则c', '规则b', '规则a', ''],
+  );
+  assert.equal(plan.questions[1].taskPackId, 'pack-b');
+  assert.equal(plan.questions[1].scoringPoints[0].id, 'b');
+  assert.equal(plan.questions[1].box.y, 0.2);
+  assert.equal(plan.manualScoresById.a, 0);
+  record.questions = [
+    { question: '1', score: 3 },
+    { question: '1', score: 1 },
+  ];
+  const legacy = restore();
+  assert.deepEqual(
+    legacy.questions.map((q) => q.rubric),
+    ['规则a', '规则b'],
+  );
+  assert.equal(legacy.resultsById.a.score, 3);
+  assert.equal(legacy.resultsById.b.score, 1);
+});
+
 test('B01 persist -> actual store sanitize -> restore plan matches stored values and template fallback boxes', async (t) => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'pg-b01-codec-'));
   t.after(() => fs.rm(dataDir, { recursive: true, force: true }));

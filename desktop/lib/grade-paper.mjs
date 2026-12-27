@@ -6,6 +6,8 @@ import {
   canCommitPaperResult,
 } from './paper-result.mjs';
 import { normalizePaperCode } from '../public/shared/paper-meta.js';
+import { gradeRecordVersion } from './store/grade-records.mjs';
+import { hasModelFailure } from '../public/shared/scores.js';
 
 /**
  * Whole-paper grading use case (transport-independent).
@@ -27,6 +29,7 @@ export async function gradePaper({
   isResponseClosed = () => false,
   expectedConfigVersion = '',
   onlyUngraded = false,
+  recordGuard,
   runLimited,
   runQuestions = gradePaperQuestions,
 } = {}) {
@@ -91,9 +94,7 @@ export async function gradePaper({
   const summary = bundle.summary;
   // A pending human review is valid. Batch failures leave the whole page
   // available for retry. The interactive first pass can keep partial results.
-  const failures = bundle.results.filter(
-    (r) => r.status === 'error' || r.route === 'error' || r.reviewError || r.carbonError,
-  );
+  const failures = bundle.results.filter(hasModelFailure);
   const rejectFailure = () => ({
     status: 'rejected',
     reason: 'model_failed',
@@ -108,9 +109,10 @@ export async function gradePaper({
 
   let persisted = false;
   let persistError = '';
+  let recordVersion;
   if (sourceFile) {
     try {
-      await store.upsertGradeRecord(
+      const saved = await store.upsertGradeRecord(
         folderKey,
         {
           fileName: sourceFile,
@@ -125,13 +127,17 @@ export async function gradePaper({
         },
         onlyUngraded
           ? { onlyUngraded, signal }
-          : { protectExisting: failures.length > 0 },
+          : { protectExisting: failures.length > 0, recordGuard, signal },
       );
       persisted = true;
+      if (recordGuard && saved) recordVersion = gradeRecordVersion(saved);
     } catch (err) {
+      if (err?.code === 'GRADE_RECORD_CHANGED') {
+        return { status: 'rejected', reason: 'record_changed' };
+      }
+      if (signal?.aborted) return { status: 'rejected', reason: 'aborted' };
       // A batch must never ask the browser to retry an unguarded write.
       if (onlyUngraded) {
-        if (signal?.aborted) return { status: 'rejected', reason: 'aborted' };
         return {
           status: 'rejected',
           reason: err?.code === 'ALREADY_GRADED' ? 'already_graded' : 'persist_failed',
@@ -154,5 +160,6 @@ export async function gradePaper({
     results: bundle.results,
     persisted,
     persistError,
+    ...(recordVersion ? { recordVersion } : {}),
   };
 }

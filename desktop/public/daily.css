@@ -107,11 +107,30 @@
   color: var(--muted);
   font-size: 12px;
   min-height: 42px;
+  overflow-wrap: anywhere;
 }
-#progress {
+#viewDaily > :is(.command-bar, .run-strip, .daily-status) {
+  flex: none;
+}
+#progress,
+#dailySettled {
   color: var(--ink-secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+#dailySettled.is-ready,
+#dailyMaskState.is-ready {
+  color: #047857;
+}
+#dailyPending {
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-weight: 600;
+  color: #92400e;
+  background: #fef3c7;
+}
+#dailyUnplaced {
+  color: #92400e;
 }
 #meter {
   width: 95px;
@@ -304,6 +323,10 @@
   color: #475569;
   padding: 5px 8px;
 }
+#dailyReviewHint {
+  font-size: 12px;
+  color: var(--muted);
+}
 #scoreTools button[aria-pressed="true"],
 #scoreTools button:enabled:hover {
   color: var(--accent);
@@ -366,6 +389,9 @@
   background: #fffbeb;
   border-left: 3px solid #fbbf24;
   padding-left: 12px;
+}
+.blank.score-pending:focus-within {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 .blank input {
   width: 65px;
@@ -590,6 +616,18 @@
     padding-inline: 8px;
   }
 }
+@media (min-width: 901px) and (max-height: 760px) {
+  #viewDaily {
+    overflow: auto;
+  }
+  #viewDaily .work {
+    min-height: 360px;
+  }
+  #viewDaily :is(.command-bar, .run-strip) {
+    gap: 5px 8px;
+    padding-block: 6px;
+  }
+}
 @media (max-width: 900px), (max-height: 560px) {
   #viewDaily {
     overflow: auto;
@@ -608,7 +646,7 @@
   }
   .results-pane {
     min-height: 250px;
-    max-height: 78vh;
+    max-height: max(420px, 78vh);
   }
   .spacer {
     display: none;
@@ -626,6 +664,48 @@
   .dialog-foot,
   .config-body {
     padding: 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  #viewDaily {
+    --gutter: 9px;
+  }
+  #viewDaily :is(.command-bar, .run-strip, .results-head, .daily-status) {
+    gap: 6px;
+    padding: 8px var(--gutter);
+  }
+  #viewDaily .command-bar button {
+    padding: 7px 8px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  #viewDaily #pages {
+    flex: 1 1 calc(100% - 88px);
+  }
+  #viewDaily :is(#tryDecision, #one) {
+    flex: 1 1 40%;
+  }
+  #viewDaily .daily-status {
+    flex-wrap: wrap;
+  }
+  #notice {
+    flex: 1 1 100%;
+  }
+  #viewDaily :is(.blank, .try-row, #positionTools) {
+    padding: 8px 10px;
+  }
+  #batchSettings :is(.scan-options, .decision-controls, .conflict-settings) label {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  #batchSettings :is(.scan-options, .decision-controls, .conflict-settings) :is(input, select) {
+    margin-left: 0;
+  }
+  #batchSettings .dialog-foot {
+    padding: 10px;
   }
 }
 

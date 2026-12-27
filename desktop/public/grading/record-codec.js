@@ -38,6 +38,32 @@ export function buildGradeRecordFromOverlay(snapshot = {}) {
   };
 }
 
+// Reserve every exact match before allowing a legacy or renamed question to
+// claim a same-numbered template item. Each template question is used once.
+export function matchTemplateQuestions(questions, templateQuestions, { byPosition = false } = {}) {
+  const label = (q) => String(q.question ?? '').replace(/\s/g, '');
+  const unused = new Set(templateQuestions);
+  const matches = questions.map((q) => {
+    const exact = q.id && templateQuestions.find((t) => unused.has(t) && t.id === q.id);
+    if (exact) unused.delete(exact);
+    return exact || null;
+  });
+  for (const [index, q] of questions.entries()) {
+    if (matches[index]) continue;
+    const next = templateQuestions.find((t) => unused.has(t) && label(t) === label(q));
+    if (next) unused.delete(next);
+    matches[index] = next;
+  }
+  // A layout model can rename a question. Positional fallback is safe only
+  // after all stable ids and matching labels have claimed their own slots.
+  if (byPosition) {
+    for (const [i, item] of templateQuestions.entries()) {
+      if (i < matches.length && !matches[i] && unused.delete(item)) matches[i] = item;
+    }
+  }
+  return matches;
+}
+
 /**
  * Pure data preparation for restoring a cached or persisted grading snapshot.
  * `cropImage(canvas, box, { padding, maxSide })` is injected by the caller.
@@ -58,11 +84,13 @@ export function buildRestorePlan(
     const rec = cached.record;
     const tpl = (templates || []).find((t) => t.id === rec.templateId) || null;
     const padding = Number(cropPadding ?? 0.012);
+    const matches = matchTemplateQuestions(rec.questions || [], tpl?.questions || []);
     for (const [idx, q] of (rec.questions || []).entries()) {
-      const tplQ = tpl?.questions?.find((tq) => tq.id === q.id || tq.question === q.question) || null;
+      const tplQ = matches[idx];
+      const id = q.id || tplQ?.id || 'legacy-' + (idx + 1);
       const box = q.box || tplQ?.box || { x: 0.05, y: Math.min(0.85, idx * 0.1), w: 0.9, h: 0.1 };
       const qDef = {
-        id: q.id,
+        id,
         question: q.question,
         title: q.title || tplQ?.title || '',
         maxScore: Number(q.maxScore) || Number(tplQ?.maxScore) || 1,
@@ -80,8 +108,8 @@ export function buildRestorePlan(
             ? cropImage(paperCanvas, qDef.box, { padding, maxSide: 1600 })
             : '',
       });
-      resultsById[q.id] = {
-        id: q.id,
+      resultsById[id] = {
+        id,
         question: q.question,
         title: q.title || '',
         maxScore: q.maxScore,
@@ -94,7 +122,7 @@ export function buildRestorePlan(
         route: q.route || 'decision',
         resolution: q.fullReason || q.shortReason || '已载入历史评分记录',
       };
-      if (Number.isFinite(q.manualScore)) manualScoresById[q.id] = q.manualScore;
+      if (Number.isFinite(q.manualScore)) manualScoresById[id] = q.manualScore;
     }
   } else {
     for (const q of cached.questions || []) {

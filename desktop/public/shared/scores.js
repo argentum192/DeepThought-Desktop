@@ -1,6 +1,19 @@
 // Pure shared score rules for browser and backend (no DOM, no Node imports, no side effects).
 // Manual score (including 0) wins over model score; null is unresolved only when done.
 
+// Genuine uncertainty is a valid result. Transport failures can also arrive
+// inside a successful model envelope when only a later review stage failed.
+export function hasModelFailure(result) {
+  return Boolean(!result || result.status === 'error' || result.route === 'error' ||
+    result.reviewError || result.carbonError);
+}
+
+export function isScoreInRange(value, maxScore) {
+  if (value == null) return true; // A pending grade or no manual override.
+  const max = Number(maxScore);
+  return Number.isFinite(value) && Number.isFinite(max) && max > 0 && value >= 0 && value <= max;
+}
+
 export function round1(n) {
   return Math.round(n * 10) / 10;
 }
@@ -69,7 +82,8 @@ function finishTotals(acc, totalCount) {
   const earnedRounded = round1(acc.earned);
   const maxRounded = round1(acc.max);
   const deducted = Math.max(0, round1(acc.scoredMax - acc.earned));
-  const rate = maxRounded > 0 && acc.doneCount > 0 ? round1((earnedRounded / maxRounded) * 100) : null;
+  const rate = maxRounded > 0 && acc.doneCount === totalCount && acc.unresolved === 0
+    ? round1((earnedRounded / maxRounded) * 100) : null;
   return {
     earned: earnedRounded,
     max: maxRounded,

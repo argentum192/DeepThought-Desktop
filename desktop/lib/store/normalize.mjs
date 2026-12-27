@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { buildScoreLevels } from '../task-factory.mjs';
+import { isScoreInRange } from '../../public/shared/scores.js';
 import {
   clampCodeRegion,
   normalizePaperCode,
@@ -31,7 +33,13 @@ export function sanitizeTemplate(raw) {
     if (!Number.isFinite(maxScore) || maxScore <= 0 || maxScore > 50) {
       throw new Error(`第 ${question} 题满分无效`);
     }
-    const scoreStep = [0.5, 1, 2].includes(Number(q.scoreStep)) ? Number(q.scoreStep) : 1;
+    const scoreStep = Number(q.scoreStep ?? 1);
+    try {
+      if (!Number.isFinite(scoreStep) || scoreStep <= 0) throw new Error('分值步长无效');
+      buildScoreLevels(maxScore, scoreStep);
+    } catch (err) {
+      throw Object.assign(new Error(`第 ${question} 题：${err.message}`), { statusCode: 400 });
+    }
     const box = q.box || {};
     const x = Math.max(0, Math.min(0.98, Number(box.x) || 0));
     const y = Math.max(0, Math.min(0.98, Number(box.y) || 0));
@@ -153,6 +161,14 @@ export function sanitizeScanIndexEntry(raw) {
   };
 }
 
+function readScore(value) {
+  if (value == null || value === '') return null;
+  if (typeof value === 'number') return value;
+  // Retain numeric strings from older clients. Invalid input must not be
+  // silently converted to an unresolved score or accidental zero.
+  return typeof value === 'string' && value.trim() ? Number(value) : NaN;
+}
+
 export function sanitizeGradeRecord(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const fileName = String(raw.fileName || raw.sourceFile || '')
@@ -165,17 +181,14 @@ export function sanitizeGradeRecord(raw) {
   const pageSide = ['front', 'back', 'single'].includes(sideRaw) ? sideRaw : '';
   const questions = Array.isArray(raw.questions)
     ? raw.questions.map((q, idx) => {
-        const score =
-          Number.isFinite(Number(q?.score)) && q?.score !== null && q?.score !== ''
-            ? Number(q.score)
-            : null;
-        const manualScore =
-          Number.isFinite(Number(q?.manualScore)) &&
-          q?.manualScore !== null &&
-          q?.manualScore !== ''
-            ? Number(q.manualScore)
-            : null;
+        const score = readScore(q?.score);
+        const manualScore = readScore(q?.manualScore);
         const maxScore = Number.isFinite(Number(q?.maxScore)) ? Number(q.maxScore) : 0;
+        if (!isScoreInRange(score, maxScore) || !isScoreInRange(manualScore, maxScore)) {
+          throw Object.assign(new Error(
+            `「${fileName}」第 ${q?.question || idx + 1} 题成绩无效，应为 0 至 ${maxScore} 分，请核对满分并修正成绩。`,
+          ), { statusCode: 400, code: 'SCORE_OUT_OF_RANGE' });
+        }
         const box =
           q?.box && typeof q.box === 'object'
             ? {

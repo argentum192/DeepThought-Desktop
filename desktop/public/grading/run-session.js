@@ -1,6 +1,8 @@
 // Run and single-question request session binding.
 // Ensures layout detection, whole-paper grading, AI redetect and single-question regrades
 // only affect the page/run/question they started on, with captured persistence identity.
+import { hasModelFailure } from '../shared/scores.js';
+import { canAdoptTrial, isSingleModelResult } from './trial-record.js';
 
 export function createRunSession({
   getPageContext,
@@ -29,6 +31,8 @@ export function createRunSession({
     const ctx = getPageContext();
     const key = singleKeyForContext(ctx, qId);
     manualVersions.set(key, manualVersionOf(key) + 1);
+    const entry = activeSingles.get(key);
+    if (entry?.trial) entry.controller.abort();
   }
 
   function isRunStillApplicable(run) {
@@ -123,6 +127,7 @@ export function createRunSession({
       templateName: ctx.templateName,
       pageSide: ctx.pageSide,
       pairing: ctx.pairing,
+      expectedConfigVersion: getExpectedConfigVersion() || '',
       rotation: ctx.rotation,
       padding: ctx.padding,
       paperCanvas: ctx.paperCanvas,
@@ -171,7 +176,7 @@ export function createRunSession({
               'busy',
             );
           }
-          const cv = getExpectedConfigVersion() || '';
+          const cv = run.expectedConfigVersion;
           const body = {
             folderKey: run.folderKey,
             sourceFile: run.fileName,
@@ -181,6 +186,7 @@ export function createRunSession({
             templateId: run.templateId,
             templateName: run.templateName,
             items: run.items,
+            ...(run.recordGuard ? { recordGuard: run.recordGuard } : {}),
             ...(cv ? { expectedConfigVersion: cv } : {}),
           };
           const res = await postGradePaper({
@@ -203,6 +209,7 @@ export function createRunSession({
                   ? '评分连接中断或未收到完整结束事件，本次结果未提交。'
                   : '评分过程存在错误事件，本次结果未提交。');
               run.failureMessage = msg;
+              run.failureCode = res?.errorCode || '';
               hooks.onStreamError?.(msg, run, {
                 reason: res?.reason || failureReason,
               });
@@ -245,8 +252,17 @@ export function createRunSession({
     }
     if (entry.controller.signal.aborted) return false;
     if (!isPageTokenCurrent(entry.pageToken)) return false;
-    if (getPageContext().rotation !== entry.rotation) return false;
+    const current = getPageContext();
+    if (current.rotation !== entry.rotation) return false;
     if (!hooks.ownsItem(entry.item)) return false;
+    if (entry.trial && (
+      activeWholeRun || current.canTrial === false ||
+      current.templateChoice !== entry.templateChoice ||
+      (getExpectedConfigVersion() || '') !== entry.configVersion ||
+      manualVersionOf(entry.key) !== entry.startManualVersion ||
+      entry.item.manualScore !== entry.prevManual ||
+      entry.item.result !== entry.prevResult
+    )) return false;
     return true;
   }
 
@@ -254,6 +270,11 @@ export function createRunSession({
     if (!item || !hooks.ownsItem?.(item))
       return { applied: false, reason: 'not_on_page' };
     const ctx = getPageContext();
+    const trial = !forceReview && (ctx.singleModel || isSingleModelResult(item.result));
+    if (trial && (activeWholeRun || ctx.canTrial === false)) {
+      hooks.setStatus?.('请等整卷评分和保存完成后再试判。', 'info');
+      return { applied: false, reason: 'busy' };
+    }
     const qId = item.id;
     const key = singleKeyForContext(ctx, qId);
     const seq = (singleSeqCounters.get(key) || 0) + 1;
@@ -281,25 +302,32 @@ export function createRunSession({
       questionDef: item.questionDef,
       cropImage: hooks.hasCropImage?.(item) ?? item.cropPng,
       forceReview: Boolean(forceReview),
+      trial,
+      templateChoice: ctx.templateChoice,
+      configVersion: getExpectedConfigVersion() || '',
+      prevManual: item.manualScore,
       prevResult: item.result,
       startManualVersion: manualVersionOf(key),
     };
     activeSingles.set(key, entry);
 
-    hooks.updateStage?.(
+    // Trial progress belongs to the status bar, never the scored row.
+    if (!trial) hooks.updateStage?.(
       item.id,
       entry.forceReview ? '复核详解中…' : '重评中…',
       entry.forceReview ? 'review' : 'decision',
     );
     hooks.setStatus?.(
-      entry.forceReview
+      trial
+        ? `正在试判第 ${item.questionDef?.question} 题，原成绩保持不变…`
+        : entry.forceReview
         ? `正在为第 ${item.questionDef?.question} 题调用独立复核模型生成详细评语与作答识别…`
         : `正在重新评分第 ${item.questionDef?.question} 题…`,
       'busy',
     );
 
     try {
-      const cv = getExpectedConfigVersion() || '';
+      const cv = entry.configVersion;
       const res = await postQuestion(
         {
           questionDef: item.questionDef,
@@ -311,6 +339,29 @@ export function createRunSession({
       );
       if (!isSingleCurrent(entry)) return { applied: false, reason: 'stale' };
 
+      // Older local services can still return a failed review with HTTP 200.
+      if (res?.ok === false || hasModelFailure(res?.result)) {
+        throw new Error('模型请求失败，已保留原成绩、评分依据和人工分。');
+      }
+      if (trial) {
+        if (res.result.id !== entry.qId) throw new Error('试判结果与题目不匹配。');
+        const adopt = await hooks.previewSingleTrial?.(item, res.result, controller.signal);
+        if (!isSingleCurrent(entry)) return { applied: false, reason: 'stale' };
+        if (adopt !== true || !canAdoptTrial(item, res.result)) {
+          hooks.setStatus?.('未采用试判结果，原成绩保持不变。', 'info');
+          return { applied: false, reason: 'discarded' };
+        }
+        await hooks.saveSingleTrial({
+          entry, result: res.result, isCurrent: () => isSingleCurrent(entry),
+        });
+        if (!isSingleCurrent(entry)) return { applied: false, reason: 'stale' };
+        hooks.clearManualScore?.(item.id);
+        hooks.setResult?.(item.id, res.result);
+        hooks.updateTotalsBar?.();
+        hooks.cacheSavedTrial?.();
+        hooks.setStatus?.(`第 ${item.questionDef.question} 题已采用试判结果并保存。`, 'ok');
+        return { applied: true };
+      }
       const keepManual = entry.forceReview || manualVersionOf(key) !== entry.startManualVersion;
       if (!keepManual) hooks.clearManualScore?.(item.id);
       hooks.setResult?.(item.id, res.result);
@@ -334,6 +385,10 @@ export function createRunSession({
       return { applied: true };
     } catch (err) {
       if (!isSingleCurrent(entry)) return { applied: false, reason: 'stale' };
+      if (trial) {
+        hooks.setStatus?.('试判结果未应用。' + err.message, 'error');
+        return { applied: false, reason: 'error' };
+      }
       hooks.onSingleFailure?.(item, entry.prevResult, err, {
         forceReview: entry.forceReview,
         manualScore: item.manualScore,

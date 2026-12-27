@@ -1,6 +1,26 @@
 import { createBindingCollector } from '../shell.js';
 import { checkSavesBeforeAction } from '../grading/save-check.js';
 import { planPaperBatch, runPaperBatch } from '../grading/paper-batch.js';
+import { formatSideTag } from '../queue/selectors.js';
+
+function describeTemplates(jobs) {
+  const assignments = new Map();
+  let conflicts = 0;
+  for (const { page, template } of jobs) {
+    const side = template?.pageSide;
+    const mismatch = side === 'single'
+      ? !page.singleSided
+      : (side === 'front' || side === 'back') && side !== page.side;
+    if (mismatch) conflicts++;
+    const label = formatSideTag(page.side) + '用「' + (template?.name || 'AI 自动切题') + '」' +
+      (mismatch ? '（标为' + formatSideTag(side) + '）' : '');
+    assignments.set(label, (assignments.get(label) || 0) + 1);
+  }
+  return {
+    labels: [...assignments].map(([label, count]) => label + ' ' + count + ' 页').join('、'),
+    warning: conflicts ? `${conflicts} 页的面次与模板标注不符，可能套用错误题框。` : '',
+  };
+}
 
 export function bindPaperBatch(deps) {
   const {
@@ -15,6 +35,7 @@ export function bindPaperBatch(deps) {
     hydrateFolderPersistentState,
     restoreCachedGrading,
     cancelAutoNext,
+    confirmTemplateConflict = (text) => globalThis.confirm?.(text) === true,
   } = deps;
   const bindings = createBindingCollector();
   const dialog = $('paperBatchDialog');
@@ -22,6 +43,7 @@ export function bindPaperBatch(deps) {
   const start = $('btnBatchStart');
   const close = $('btnBatchClose');
   const pause = $('btnBatchPause');
+  const pauseOnUnresolved = $('paperBatchPauseOnUnresolved');
   const meter = $('paperBatchMeter');
   let plan,
     signature,
@@ -61,8 +83,9 @@ export function bindPaperBatch(deps) {
     start.hidden = value || !plan?.jobs.length;
     pause.hidden = !value;
     pause.disabled = false;
+    if (pauseOnUnresolved) pauseOnUnresolved.disabled = value || !plan?.jobs.length;
   }
-  function open() {
+  async function open() {
     if (busy || dialog.open) return;
     cancelAutoNext({ silent: true });
     plan = null;
@@ -86,6 +109,12 @@ export function bindPaperBatch(deps) {
           '扫描件或配对已变化。请重新打开当前页，核对原图后再批阅。',
         );
       }
+      if (deps.firstPaper && getActiveQueueFiles().some(page =>
+        !state.gradeRecords[page.name]?.questions?.length && !getCachedEntryForQueueItem(page)
+      )) {
+        if (!await deps.firstPaper.ensure({ batch: true })) return;
+        if (disposed || busy || !deps.firstPaper.isApproved()) return;
+      }
       signature = context();
       const queue = getActiveQueueFiles();
       plan = planPaperBatch({
@@ -102,16 +131,21 @@ export function bindPaperBatch(deps) {
               getCachedEntryForQueueItem(page),
           ),
       });
+      if (pauseOnUnresolved) pauseOnUnresolved.checked = plan.pauseOnUnresolved;
+      if (deps.firstPaper) {
+        for (const job of plan.jobs) {
+          const questions = deps.firstPaper.questionsFor(job.page);
+          if (questions) job.template = { ...job.template, questions };
+        }
+      }
       const count = plan.jobs.length;
-      const templates = [
-        ...new Set(plan.jobs.map((job) => job.template?.name || 'AI 自动切题')),
-      ];
+      const templates = describeTemplates(plan.jobs);
       meter.max = count || 1;
       const source =
         plan.folderKey === '__local__' ? '本地导入' : plan.folderKey;
       $('paperBatchPlan').textContent = [
         source,
-        templates.join('、'),
+        templates.labels,
         count && '切题和评分合计最多并发 ' + plan.concurrency + ' 项',
       ]
         .filter(Boolean)
@@ -123,8 +157,9 @@ export function bindPaperBatch(deps) {
               ' 页，跳过已有成绩 ' +
               (queue.length - count) +
               ' 页。' +
-              (plan.pauseOnUnresolved ? '遇到待核题时暂停。' : '')
+              templates.warning
           : '没有可批阅的未评页。已有同名成绩的扫描件请在阅卷台单独核对。',
+        Boolean(templates.warning),
       );
     } catch (err) {
       message(err.message, true);
@@ -139,6 +174,18 @@ export function bindPaperBatch(deps) {
   }
   async function run() {
     if (busy || !plan?.jobs.length) return;
+    if (deps.firstPaper && !deps.firstPaper.isApproved()) {
+      message('扫描件或模板已变化，请关闭窗口后重新核对首卷。', true);
+      return;
+    }
+    if (pauseOnUnresolved) plan.pauseOnUnresolved = pauseOnUnresolved.checked;
+    const { labels, warning } = describeTemplates(plan.jobs);
+    if (warning && !confirmTemplateConflict(
+      `${warning}\n${labels}\n\n确认仍按以上模板开始批阅？取消后可选择“按扫描顺序套用正反模板”。`,
+    )) {
+      message('已取消本次批阅。请核对正背面模板。' + warning, true);
+      return;
+    }
     stop = false;
     setBusy(true);
     message('正在检查成绩保存状态…');
@@ -156,7 +203,7 @@ export function bindPaperBatch(deps) {
         apiJson('/api/grade/capabilities').catch(() => null),
         hydrateFolderPersistentState(folderKey),
       ]);
-      if (!features?.onlyUngraded)
+      if (!features?.onlyUngraded || !features.gradingPolicyGuard)
         throw new Error('请重启阅卷服务并刷新页面后再连批。');
       if (!ready) throw new Error('无法读取已有成绩，请重新打开扫描目录。');
       if (context() !== signature || !check.isStillCurrent()) {
@@ -209,7 +256,7 @@ export function bindPaperBatch(deps) {
       const reason = result.failure || (changed ? '队列或设置已变化' : '');
       message(
         [
-          result.paused ? '已暂停' : '批阅完成',
+          result.paused ? '已暂停' : result.pending ? '本批已评，仍需核分' : '批阅完成',
           '本批已保存 ' + result.saved + ' 页',
           result.skipped && '跳过已有成绩 ' + result.skipped + ' 页',
           result.pending && result.pending + ' 页待核',

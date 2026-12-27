@@ -100,6 +100,71 @@ async function postBatchPaper(base, payload) {
   return res.text.trim().split('\n').map((line) => JSON.parse(line));
 }
 
+test('交互整卷在写入锁内校验版本和人工授权，拒绝在途改分及过期补写', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pg-interactive-guard-'));
+  const folderKey = '__local__',
+    fileName = '1.png';
+  const manual = (score) => ({
+    fileName,
+    questions: [{ id: 'q1', maxScore: 3, score: 3, manualScore: score }],
+  });
+  let concurrentScore;
+  const app = createDesktopServer({
+    dataDir,
+    fetcher: async () => {
+      if (concurrentScore !== undefined)
+        await app.store.upsertGradeRecord(folderKey, manual(concurrentScore));
+      return decisionResponse();
+    },
+  });
+  const { port } = await app.listen(0);
+  const base = 'http://127.0.0.1:' + port;
+  t.after(async () => {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  await app.store.saveConfig(baseConfig());
+  const snapshot = async () =>
+    (await fetch(base + '/api/folder/records?folderKey=__local__&fileName=1.png')).json();
+  const submit = async (recordGuard) => {
+    const response = await postJson(base, '/api/grade/paper', {
+      folderKey,
+      sourceFile: fileName,
+      items: [makeItems()[0]],
+      recordGuard,
+    });
+    return JSON.parse(response.text.trim().split('\n').at(-1));
+  };
+  concurrentScore = 0;
+  assert.equal((await submit({ version: (await snapshot()).version })).code, 'GRADE_RECORD_CHANGED');
+  concurrentScore = undefined;
+  const before = await snapshot();
+  assert.equal(before.record.questions[0].manualScore, 0);
+  assert.equal((await submit()).code, 'GRADE_RECORD_CHANGED');
+  assert.equal((await submit({ version: before.version })).code, 'GRADE_RECORD_CHANGED');
+  concurrentScore = 2;
+  assert.equal(
+    (await submit({ version: before.version, confirmManualOverwrite: true })).code,
+    'GRADE_RECORD_CHANGED',
+  );
+  assert.deepEqual(await app.store.loadHistory(10), []);
+  concurrentScore = undefined;
+  const current = await snapshot();
+  assert.equal(current.record.questions[0].manualScore, 2);
+  const done = await submit({ version: current.version, confirmManualOverwrite: true });
+  assert.equal(done.type, 'complete');
+  assert.equal(done.recordVersion, (await snapshot()).version);
+  assert.equal((await snapshot()).record.questions[0].manualScore, null);
+  await app.store.upsertGradeRecord(folderKey, manual(0));
+  const stale = { ...manual(1), recordGuard: { version: done.recordVersion } };
+  for (const body of [{ record: stale }, { records: [stale] }]) {
+    const result = await postJson(base, '/api/folder/records', { folderKey, ...body });
+    assert.equal(result.status, 409);
+    assert.equal(JSON.parse(result.text).code, 'GRADE_RECORD_CHANGED');
+  }
+  assert.equal((await snapshot()).record.questions[0].manualScore, 0);
+});
+
 test('并行整卷批阅在模型调用前和写入锁内检查同名记录，保留其他模板、时间戳下的人工零分', async (t) => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pg-batch-guard-'));
   const folderKey = '__local__';
@@ -128,7 +193,9 @@ test('并行整卷批阅在模型调用前和写入锁内检查同名记录，�
   const { store } = app;
   await store.saveConfig(baseConfig());
   const features = await fetch(base + '/api/grade/capabilities');
-  assert.equal((await features.json()).onlyUngraded, true);
+  const capabilities = await features.json();
+  assert.equal(capabilities.onlyUngraded, true);
+  assert.equal(capabilities.gradingPolicyGuard, true);
   const invalid = await postBatchPaper(base, { sourceFile: '  ' });
   assert.equal(invalid[0].type, 'error');
   assert.equal(calls, 0);
@@ -465,6 +532,12 @@ test('C03 fast-pass and single-question forceReview use existing routing policy 
   const lowItems = makeItems();
   lowItems[0].questionDef.rubric = 'LOW_CONF';
   reviewShouldFail = true;
+  const failedReview = await postJson(base, '/api/grade/question', {
+    questionDef: makeItems()[0].questionDef, image: PNG, forceReview: true,
+  });
+  assert.equal(failedReview.status, 502);
+  assert.equal(JSON.parse(failedReview.text).code, 'MODEL_FAILED');
+  assert.equal((await app.store.loadHistory(50)).length, beforeHist);
   const routed = await postJson(base, '/api/grade/paper', { items: lowItems, folderKey: 'C:\\G' });
   const routedEvents = routed.text.trim().split('\n').map((l) => JSON.parse(l));
   const routedCompletes = routedEvents.filter((e) => e.type === 'complete');

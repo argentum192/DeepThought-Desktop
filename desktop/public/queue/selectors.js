@@ -62,7 +62,14 @@ export function resolveActiveTemplateKey({
 }
 
 export function hasConfiguredProviderKey(cfg) {
-  return Boolean(cfg?.provider?.hasGoogleApiKey || cfg?.provider?.customKeyBases?.length > 0);
+  const provider = cfg?.provider;
+  if (!provider?.active) {
+    // Older public configurations omitted the selector.
+    return Boolean(provider?.hasGoogleApiKey || provider?.customKeyBases?.length);
+  }
+  return provider.active === 'google'
+    ? Boolean(provider.hasGoogleApiKey)
+    : Boolean(provider.customKeyBases?.includes(provider.active));
 }
 
 export function buildCacheKey(folderKey, sourceKind, name, mtimeMs = 0, templateKey = AI_AUTO_TEMPLATE) {
@@ -165,18 +172,22 @@ export function deriveQueueViewModel({
   const entryByKey = new Map();
   const indexByKey = new Map();
   let gradedCount = 0;
+  let pendingCount = 0;
   for (let i = 0; i < allQueue.length; i++) {
     const item = allQueue[i];
     indexByKey.set(item.key, i);
     const entry = getCached(item) || null;
     entryByKey.set(item.key, entry);
     if (entry) gradedCount += 1;
+    if (entry?.totals?.unresolved > 0) pendingCount += 1;
   }
 
   const visible = allQueue.filter((item) => {
     const cached = entryByKey.get(item.key);
     if (filter === 'graded') return Boolean(cached);
     if (filter === 'ungraded') return !cached;
+    if (filter === 'pending') return cached?.totals?.unresolved > 0;
+    if (filter === 'finalized') return Boolean(cached) && cached.totals.unresolved === 0;
     return true;
   });
 
@@ -219,6 +230,7 @@ export function deriveQueueViewModel({
         code: members[0].paperNumber,
         entriesByKey: entryByKey,
         members,
+        firstMatch: members.find((m) => visibleKeys.has(m.key)),
         frontItem,
         backItem,
         hasActive: members.some((m) => m.key === activeFileKey),
@@ -235,6 +247,8 @@ export function deriveQueueViewModel({
   return {
     queueLength: allQueue.length,
     gradedCount,
+    pendingCount,
+    finalizedCount: gradedCount - pendingCount,
     ungradedCount: Math.max(0, allQueue.length - gradedCount),
     paperCount: Math.ceil(allQueue.length / pagesPerPaper),
     visible,

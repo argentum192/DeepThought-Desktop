@@ -87,7 +87,7 @@ export function canonicalModelId(base, model) {
 
 export function modelCheckKey(base, model) {
   const endpoint =
-    base === 'google' ? 'google' : normalizeEndpointBase(base).toLowerCase();
+    base === 'google' ? 'google' : normalizeEndpointBase(base);
   return `${endpoint}|${canonicalModelId(base, model)}`;
 }
 
@@ -101,32 +101,7 @@ function fnv1a(text) {
 }
 
 export function computeExecutionConfigVersion(provider) {
-  const p = provider && typeof provider === 'object' ? provider : {};
-  const active = String(p.active || 'google');
-  const payload = {
-    policy: EXECUTION_POLICY_VERSION,
-    active,
-    googleModels:
-      active === 'google'
-        ? {
-            decision: String(p.googleModels?.decision || '').trim(),
-            review: String(p.googleModels?.review || '').trim(),
-            carbon: String(p.googleModels?.carbon || '').trim(),
-          }
-        : undefined,
-    customProfiles: (p.customProfiles || [])
-      .filter((prof) => prof && typeof prof === 'object')
-      .map((prof) => ({
-        base: normalizeEndpointBase(prof.base),
-        models: Object.fromEntries(
-          STAGE_ORDER.map((s) => [s, String(prof.models?.[s] || '').trim()]),
-        ),
-        singleModel: prof.singleModel === true,
-        primaryModel: String(prof.primaryModel || '').trim() || undefined,
-      }))
-      .sort((a, b) => a.base.localeCompare(b.base)),
-  };
-  return `${EXECUTION_POLICY_VERSION}.${fnv1a(JSON.stringify(payload))}`;
+  return buildExecutionPlan(provider).configVersion;
 }
 
 function hasGoogleKey(provider) {
@@ -151,7 +126,8 @@ function hasCustomKey(provider, profile, active) {
 function checkFailed(modelChecks, base, model) {
   if (!modelChecks || typeof modelChecks !== 'object') return null;
   const entry = modelChecks[modelCheckKey(base, model)];
-  if (!entry || entry.ok !== false) return null;
+  // Older versions persisted failed credentials as if the model could not read images.
+  if (!entry || entry.ok !== false || entry.code === 'auth') return null;
   return entry;
 }
 
@@ -300,7 +276,10 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
     ? options.selectedDailyMode
     : 'detail';
 
-  const configVersion = computeExecutionConfigVersion(provider);
+  // Pin the effective routing inputs. Probe timestamps, inactive profiles and raw keys
+  // cannot change the model choice and must never enter this fingerprint.
+  const route = { active, slots, hasKey, vision: usableVision.map((m) => m.id) };
+  const configVersion = `${EXECUTION_POLICY_VERSION}.${fnv1a(JSON.stringify(route))}`;
   const reasonsMissing = [];
   if (!hasKey) {
     reasonsMissing.push(

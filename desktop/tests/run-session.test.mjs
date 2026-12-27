@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRunSession } from '../public/grading/run-session.js';
 import { createDeferred, flushMicrotasks } from './helpers/deferred.mjs';
 
-function makeRig({ isPageTokenCurrent, postGradePaper } = {}) {
+function makeRig({ isPageTokenCurrent, postGradePaper, getExpectedConfigVersion } = {}) {
   const state = {
     pageKey: 'A',
     pageSeq: 1,
@@ -93,6 +93,7 @@ function makeRig({ isPageTokenCurrent, postGradePaper } = {}) {
   };
 
   runSession = createRunSession({
+    getExpectedConfigVersion,
     getPageContext: () => ({
       pageToken: getPageToken(),
       folderKey: state.folderKey,
@@ -144,6 +145,52 @@ function makeRig({ isPageTokenCurrent, postGradePaper } = {}) {
   };
   return rig;
 }
+
+test('整卷从切题至评分始终携带最初的配置版本和同一记录授权', async () => {
+  let version = 'initial';
+  let request;
+  const rig = makeRig({
+    getExpectedConfigVersion: () => version,
+    postGradePaper: async ({ body }) => {
+      request = body;
+      return { completeEvent: { type: 'complete', summary: {}, results: [] } };
+    },
+  });
+  const guard = { version: 'original', confirmManualOverwrite: true };
+  const result = await rig.runSession.startWholePaper({
+    onRunCreated: (run) => {
+      run.recordGuard = guard;
+    },
+    prepareQuestions: async (run) => {
+      assert.equal(run.expectedConfigVersion, 'initial');
+      version = 'changed';
+      return [{ id: 'q1', question: '1' }];
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(request.expectedConfigVersion, 'initial');
+  assert.deepEqual(request.recordGuard, guard);
+});
+
+test('旧服务返回 HTTP 200 但复核或终审失败时不改分、不保存', async () => {
+  for (const error of [
+    { reviewError: '503' },
+    { carbonError: 'timeout' },
+    { route: 'error' },
+    { status: 'error' },
+  ]) {
+    const rig = makeRig();
+    const old = { id: 'q1', score: 3, fullReason: '原依据' };
+    const item = { id: 'q1', manualScore: 0, result: old, questionDef: { id: 'q1', question: '1' } };
+    rig.state.items = [item];
+    rig.postQuestionImpl = async () => ({ ok: true, result: { id: 'q1', score: null, ...error } });
+    const out = await rig.runSession.regradeQuestion(item);
+    assert.equal(out.applied, false);
+    assert.equal(item.result, old);
+    assert.equal(item.manualScore, 0);
+    assert.equal(rig.events.saved.length, 0);
+  }
+});
 
 test('A04 single regrade A then switch to B (both have q1): late success or failure never touches B', async () => {
   for (const succeed of [true, false]) {

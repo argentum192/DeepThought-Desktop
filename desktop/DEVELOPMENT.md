@@ -1,7 +1,7 @@
 # 纸质试卷辅助阅卷台（Windows 原生桌面版）开发与架构文档
 
 **文档更新日期**：2026-12-26（成绩保护、配对检查与导出统计）
-**适用版本**：Desktop `2.4.0`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
+**适用版本**：Desktop `2.4.2`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
 **文档用途**：面向后续开发者与编程代理，记录原生 Windows 运行架构、模块边界、接口契约、构建打包、数据升级与验收状态。
 
 > **验证状态声明**：代码、单元/集成测试、便携包构建与“外部中文空格目录解包 + 空 PATH 用包内运行时离线验证”均在开发机完成；干净 Windows x64 机器上的 M11–M16 手测属于可选强化验收（见 9.2 节），如实记录状态、不以开发机结果冒充干净机结论即可。
@@ -220,7 +220,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 | 方法                  | 路径                                     | 用途                                | 关键请求 / 响应                                                                                                                                                                                                                                   |
 | --------------------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.4.0', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
+| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.4.2', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
 | `GET`                 | `/api/task-packs`                        | 内置专用规则包                      | `{ taskPacks: [...] }`（含 `chemistry-18-4`）                                                                                                                                                                                                     |
 | `GET`                 | `/api/samples` 与 `/api/samples/:id`     | 内置合成示例                        | 列表 3 个固定 ID；返回 `image/png` 二进制                                                                                                                                                                                                         |
 | `GET`                 | `/api/folder/files`                      | 列出扫描文件夹图片                  | `?path=&sort=` → `{ configured, missing, displayPath, folderName, totalCount, unsupportedCount, files[] }`；旧非 Windows 残留路径返回 `missing:true, legacyPathInvalid:true`                                                                      |
@@ -279,7 +279,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 ### 7.1 版本、运行时与校验
 
-- 桌面版本唯一来源 `desktop/lib/version.mjs` → 同时决定 `health.version`、编译进 EXE 的 `PG_DESKTOP_VERSION` 宏与版本资源、ZIP 文件名 `PaperGrader-win-x64-<桌面版本>.zip`、包内最小 `package.json` 的 `version`。根 `package.json` 的版本元数据字段保持 `1.0.0`（兼容打包测试契约，实际产品版本以上述单一来源为准）。
+- 桌面版本以 `desktop/lib/version.mjs` 为准，决定 `health.version`、编译进 EXE 的 `PG_DESKTOP_VERSION` 宏与版本资源、ZIP 文件名和包内 `package.json` 版本。根目录 `package.json` 和 `package-lock.json` 版本须同步更新。
 - 官方 Node 运行时由仓库清单 `desktop/windows/runtime-manifest.json` 固定（版本 `22.24.0`、`win-x64`、官方 URL 与固定 SHA-256 `4263b6f7...`），用户首次启动**从不下载运行时**；构建也只使用预下载缓存或显式传入的 `-NodeArchive`（或显式 `-DownloadIfMissing` 从清单官方 URL 下载到 `build/cache/`）。不接受 `latest`、不采用 PATH 上任意 `node.exe`。
 
 ### 7.2 构建步骤与命令
@@ -349,7 +349,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 
 ### 9.2 M11–M16 干净机验收参考清单（个人项目非发布硬门禁）
 
-本项目由个人独立维护，**2.4.0 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
+本项目由个人独立维护，**2.4.2 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
 
 | 编号 | 干净机验收重点                                                                                                                                                       | 当前状态                                                                                                                                      |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -370,7 +370,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
   - `node scripts/verify-app-browser.mjs --stage=parallel` 用 7 页单面合成试卷验证并行批阅、人工零分、暂停及刷新后仅补批未评页。双面配对和按面选择模板见 `desktop/tests/paper-batch.test.mjs`。
   - `node scripts/verify-daily-browser.mjs --stage=d02`：同一临时 Chrome Profile 与同一回环来源地址，用原生 IndexedDB + `Page.reload` 验证库 v1/主键、旧键恢复、换面/规则/目录隔离，以及 3 页串行批第 1 页暂停只存 1 页、真刷新后并发续批 2 页、改 0、点击落笔、导入固定位置与坏坐标保护、待核拒印、3 页纯矢量 PDF 正背独立偏移与 CSV。
   - `node scripts/verify-app-browser.mjs`：真实加载重构后的 `app.js`，验证干净启动、三视图切换、自动切页设置持久化、样例模型评分、目录打开/队列筛选/快捷键、模板保存、策略保存与导出对话框开关，并断言全程 0 未捕获运行时异常。
-- 每批结束仍须执行 `build-desktop-win.ps1` 重建发布包并重跑 W07 与 `portable-package.test.mjs`（本批批末已执行）。W02 明确移除的符号与健康字段不得重新引入；M11–M16 干净机真机手测仍是唯一未完成的发布门槛。
+- 每批结束须执行 `build-desktop-win.ps1` 重建发布包并重跑 W07 与 `portable-package.test.mjs`。W02 明确移除的符号与健康字段不得重新引入。M11–M16 干净机手测按 9.2 节记录实际覆盖范围。
 
 ---
 

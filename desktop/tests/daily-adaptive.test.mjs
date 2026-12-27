@@ -79,6 +79,31 @@ function compatible(profile) {
     customProfiles: [profile],
   };
 }
+
+test('多分区并集覆盖整页，四边浅色答题线和铅笔补写不会因深色墨迹范围而截断', () => {
+  const { width, height, data } = grid(53);
+  const paint = (x, y, length, gray) => {
+    for (let i = 0; i < length; i++) {
+      const offset = (y * width + x + i) * 4;
+      data.fill(gray, offset, offset + 3);
+    }
+  };
+  data.fill(255, width * 2600 * 4);
+  for (let i = 0; i < 90; i++) {
+    paint(500 + i, 2670 + i, 4, 150);
+    paint(590 - i, 2670 + i, 4, 150);
+  }
+  for (const y of [1, height - 2]) paint(0, y, width, 210);
+  const regions = planPageSections({ width, height, data });
+  assert.ok(regions.length >= 2);
+  assert.equal(regions[0].top, 0);
+  assert.equal(regions.at(-1).bottom, height);
+  for (const [i, region] of regions.entries()) {
+    assert.equal(region.left, 0);
+    assert.equal(region.right, width);
+    if (i) assert.ok(regions[i - 1].bottom >= region.top);
+  }
+});
 const google = { active: 'google', googleApiKey: 'mock-key' };
 const providerConfig = compatible(DEEPSEEK_PRESET);
 const page = {

@@ -147,6 +147,11 @@ export function createQueueSession({
     try {
       const recRes = await getJson('/api/folder/records?folderKey=' + encodeURIComponent(folderKey));
       if (epoch !== folderEpoch || hooks.getActiveFolderKey() !== folderKey) return false;
+      // Keep the revision with the exact server snapshot, never with unrelated
+      // pending edits or an older visible page during a background refresh.
+      for (const [name, version] of Object.entries(recRes?.versions || {})) {
+        if (Object.hasOwn(recRes.records, name)) recRes.records[name].recordVersion = version;
+      }
       const pending = writer?.pendingForFolder ? writer.pendingForFolder(folderKey) : {};
       state.gradeRecords = mergeFolderRecords(state.gradeRecords, recRes?.records || {}, pending);
       hooks.analyzeActivePaper?.();
@@ -226,6 +231,7 @@ export function createQueueSession({
     hooks.onFolderListing?.(listing);
     if (state.folder.configured && !state.folder.missing) {
       state.localQueue = [];
+      if (folderChanged || switchedAlready) hooks.prepareRealTemplates?.();
     }
 
     if (epoch !== folderEpoch) return null;
@@ -236,9 +242,14 @@ export function createQueueSession({
     hooks.updatePreviewUi?.();
     hooks.renderFolderDiagnostics?.();
 
-    if (state.folder.configured && !state.folder.missing && folderChanged) {
-      await hydrateFolderPersistentState(hooks.getActiveFolderKey());
+    if (state.folder.configured && !state.folder.missing && (folderChanged || switchedAlready)) {
+      // Explicit folder selections clear records even when reselecting the same path.
+      const loaded = await hydrateFolderPersistentState(hooks.getActiveFolderKey());
       if (epoch !== folderEpoch) return null;
+      if (!loaded) {
+        hooks.onStatus?.('未能读取已保存的成绩，请重新选择目录后再阅卷。', 'error');
+        return null;
+      }
       hooks.renderFolderQueue?.();
       hooks.updatePreviewUi?.();
     }
@@ -323,8 +334,8 @@ export function createQueueSession({
         if (typeof hooks.acceptConfig === 'function') hooks.acceptConfig(res, { nested: true, source: 'folder-select' });
         else if (res.config) state.config = res.config;
         hooks.renderSettingsForm?.();
-        await applyFolderListing(res.folder, { autoOpenFirst, switchedAlready: true, expectedEpoch: epoch });
-        if (intent !== switchSeq || epoch !== folderEpoch) return false;
+        const applied = await applyFolderListing(res.folder, { autoOpenFirst, switchedAlready: true, expectedEpoch: epoch });
+        if (!applied || intent !== switchSeq || epoch !== folderEpoch) return false;
         const total = res.folder.totalCount ?? res.folder.files?.length ?? 0;
         hooks.onStatus?.(
           total > 0
@@ -356,8 +367,8 @@ export function createQueueSession({
         if (typeof hooks.acceptConfig === 'function') hooks.acceptConfig(res, { nested: true, source: 'folder-select' });
         else if (res.config) state.config = res.config;
         hooks.renderSettingsForm?.();
-        await applyFolderListing(res.folder, { autoOpenFirst, switchedAlready: true, expectedEpoch: epoch });
-        if (intent !== switchSeq || epoch !== folderEpoch) return false;
+        const applied = await applyFolderListing(res.folder, { autoOpenFirst, switchedAlready: true, expectedEpoch: epoch });
+        if (!applied || intent !== switchSeq || epoch !== folderEpoch) return false;
         const total = res.folder.totalCount ?? res.folder.files?.length ?? 0;
         hooks.onStatus?.(
           total > 0
@@ -375,6 +386,7 @@ export function createQueueSession({
 
   async function openQueueItem(item, { autoGrade = false } = {}) {
     if (!item) return false;
+    sampleAbort?.abort();
     pageAbort?.abort();
     const ctrl = new AbortController();
     pageAbort = ctrl;
@@ -426,6 +438,8 @@ export function createQueueSession({
         return false;
       }
 
+      const leavingSample = state.activeSourceKind === 'sample';
+      if (leavingSample) hooks.prepareRealTemplates?.();
       hooks.setLoadedBitmap(bitmap, {
         sourceKind: item.sourceKind,
         key: token.fileKey,
@@ -449,7 +463,7 @@ export function createQueueSession({
       hooks.setStageMode('preview');
       hooks.updatePreviewUi?.();
 
-      if (autoGrade && hooks.canAutoGrade?.() !== false && state.view === 'grade') {
+      if (autoGrade && !leavingSample && hooks.canAutoGrade?.() !== false && state.view === 'grade') {
         await hooks.gradeCurrentPaper?.();
         return isOpenTokenValid(token);
       }
@@ -485,6 +499,7 @@ export function createQueueSession({
     state.folder.configured = false;
     state.folder.missing = false;
     state.folder.files = [];
+    hooks.prepareRealTemplates?.();
 
     await hydrateFolderPersistentState('__local__');
     if (epoch !== folderEpoch) return false;
@@ -519,7 +534,8 @@ export function createQueueSession({
         return false;
       }
 
-      const epoch = beginSwitchSideEffects({ clearRecords: true });
+      // The sample doesn't replace the queue. Keep its saved/manual grades.
+      const epoch = beginSwitchSideEffects({ clearRecords: false });
       hooks.setLoadedBitmap(bitmap, {
         sourceKind: 'sample',
         key: 'sample:chemistry-handwritten-page',
@@ -531,7 +547,7 @@ export function createQueueSession({
       hooks.setStageMode('preview');
       hooks.updatePreviewUi?.();
       if (epoch !== folderEpoch || intent !== switchSeq) return false;
-      hooks.onStatus?.('已加载示例手写页（化学 18(4)），按 Space 或点击“开始阅卷”直接评分。', 'ok');
+      hooks.onStatus?.('已加载化学 18(4) 示例卷。可离线查看；在线试批需要连接模型。', 'ok');
       return true;
     } catch (err) {
       if (ctrl.signal.aborted || intent !== switchSeq) return false;

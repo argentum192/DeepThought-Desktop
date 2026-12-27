@@ -24,7 +24,7 @@
 #include <vector>
 
 #ifndef PG_DESKTOP_VERSION
-#define PG_DESKTOP_VERSION "2.4.0"
+#define PG_DESKTOP_VERSION "2.4.2"
 #endif
 #define PG_WIDEN2(x) L##x
 #define PG_WIDEN(x) PG_WIDEN2(x)
@@ -575,7 +575,7 @@ std::string SendPipeCommand(const std::wstring& pipeName, const std::string& com
 
 // ---------------- Instance ownership & health verification ----------------
 
-enum class InstanceKind { Free, ReadyOwned, ForeignPort, OtherInstance };
+enum class InstanceKind { Free, ReadyOwned, ForeignPort, OtherInstance, WaitingForRecord };
 
 struct InspectResult {
   InstanceKind kind = InstanceKind::Free;
@@ -633,7 +633,7 @@ bool CheckProcessCreationTimeNear(HANDLE hProc, long long expectedStartedAtMs, l
   return diff <= toleranceMs;
 }
 
-InspectResult InspectInstance(const std::wstring& rootDir) {
+InspectResult InspectInstance(const std::wstring& rootDir, DWORD startingChildPid = 0) {
   InspectResult r;
   InstancePaths paths = ComputePaths(rootDir);
   r.pipeName = paths.pipeName;
@@ -666,7 +666,9 @@ InspectResult InspectInstance(const std::wstring& rootDir) {
 
   std::string recordRaw;
   if (!ReadFileUtf8(r.recordPath, recordRaw)) {
-    r.kind = InstanceKind::OtherInstance;
+    // HTTP starts before the child's atomic record rename. Only the supervisor
+    // waiting for its own new process may retry an absent or previous record.
+    r.kind = startingChildPid ? InstanceKind::WaitingForRecord : InstanceKind::OtherInstance;
     r.reason = L"端口 4318 已有阅卷服务响应，但未找到本安装目录对应的本地实例记录。它可能由另一目录、旧版脚本或外部方式启动；为保护成绩不会误连，请先退出原实例。";
     return r;
   }
@@ -678,6 +680,10 @@ InspectResult InspectInstance(const std::wstring& rootDir) {
       !JsonGetString(recordRaw, "pipeName", recPipe)) {
     r.kind = InstanceKind::OtherInstance;
     r.reason = L"本地实例记录格式无效，无法确认 4318 服务归属当前安装目录，拒绝误连。";
+    return r;
+  }
+  if (startingChildPid && pidNum != startingChildPid) {
+    r.kind = InstanceKind::WaitingForRecord;
     return r;
   }
   JsonGetString(recordRaw, "execPath", recExec);
@@ -1304,7 +1310,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                         L"阅卷服务子进程提前退出（退出码 " + std::to_wstring(exitCode) + L"，PID " +
                             std::to_wstring(childPid) + L"）。请查看服务输出日志排查端口占用、目录权限或数据读取问题。");
       }
-      InspectResult st = InspectInstance(rootDir);
+      InspectResult st = InspectInstance(rootDir, childPid);
       InstanceKind kind = st.kind;
       bool okOwned = (kind == InstanceKind::ReadyOwned && st.pid == childPid);
       CloseInspectHandle(st);

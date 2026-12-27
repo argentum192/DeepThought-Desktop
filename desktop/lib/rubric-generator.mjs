@@ -15,7 +15,7 @@ import {
   validateProfile,
   isDeepSeekBase,
 } from '../engine/adapters/models/chat-compatible.js';
-import { buildExecutionPlan } from '../public/shared/execution-plan.js';
+import { requireVisionModel } from './vision-json.mjs';
 import { normalizeReferenceFiles } from './reference-files.mjs';
 
 const SYSTEM_PROMPT = [
@@ -217,6 +217,7 @@ export async function generateQuestionRubric({
         `Decisions 分类模型（${modelId}）不支持生成评分细则，请先在复核模型中配置生成式视觉模型`,
       );
     }
+    requireVisionModel(providerConfig, modelId);
     const useThinking = supportsThinkingLevel(modelId);
 
     const parts = [{ text: userText }];
@@ -267,7 +268,7 @@ export async function generateQuestionRubric({
     };
   }
 
-  // Custom OpenAI-compatible vision provider -> also explicitly use Stage-2 review model
+  // Custom providers use the primary model selected by the vision execution plan.
   const profile = (providerConfig?.customProfiles || []).find(
     (p) => p.base === active,
   );
@@ -275,9 +276,7 @@ export async function generateQuestionRubric({
   const validated = validateProfile(profile);
   const apiKey = providerConfig?.customKeys?.[validated.base]?.trim() || '';
   if (!apiKey) throw new Error(`请先填写 ${validated.name} 的 API Key`);
-  const plan = buildExecutionPlan(providerConfig);
-  const modelId =
-    plan.capabilities.primaryVisionModel || validated.models.review;
+  const modelId = requireVisionModel(providerConfig);
 
   // DeepSeek official endpoint supports image/text rubric references first; PDF blocked pre-request.
   if (isDeepSeekBase(validated.base) && refs.some((r) => r.kind === 'pdf')) {

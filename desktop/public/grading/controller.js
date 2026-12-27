@@ -1,8 +1,9 @@
 // Grading business controller combining A03 queue/session, A04 run-session, A05 stream,
 // A07 commit coordination and A08 auto-next scheduling over the shared grading/session.
 
-import { buildGradeRecordFromOverlay as buildRecordFromSnapshot } from './record-codec.js';
+import { buildGradeRecordFromOverlay as buildRecordFromSnapshot, matchTemplateQuestions } from './record-codec.js';
 import { exportLayoutJpeg as defaultExportLayoutJpeg } from '../queue/paper-view.js';
+import { formatBaseStatus } from './auto-next.js';
 import {
   DEFAULT_MAX_IMAGE_CACHE_PAGES,
   materializeCacheEntryImages,
@@ -65,19 +66,29 @@ export function createGradingController(deps = {}) {
       );
   }
 
+  // Manual edits belong to the displayed result. The selector may have been
+  // cleared on a fresh import, or changed in preparation for the next scan.
+  function displayedTemplate(fileName) {
+    const meta = overlay.paperMeta;
+    if (meta?.sourceFile === fileName && meta.templateId !== undefined) {
+      return { id: meta.templateId, name: meta.templateName, pageSide: meta.pageSide };
+    }
+    return getTemplate();
+  }
+
   function buildGradeRecord() {
     const snap = snapshotIdentity();
     const rows = session.getRows();
     if (!snap.activeFileName || snap.sourceKind === 'none' || !rows.length) return null;
-    const tpl = getTemplate();
+    const tpl = displayedTemplate(snap.activeFileName);
     const meta = getActiveScanMeta() || getScanMetaForFile(snap.activeFileName);
     return buildRecordFromSnapshot({
       fileName: snap.activeFileName,
       sourceKind: snap.sourceKind,
       mtimeMs: snap.activeFileMtime || 0,
-      pageSide: meta?.matchedSide || inferTemplateSide(tpl) || '',
+      pageSide: tpl?.pageSide || meta?.matchedSide || inferTemplateSide(tpl) || '',
       template: tpl,
-      matchedTemplateId: meta?.matchedTemplateId || '',
+      matchedTemplateId: tpl?.id ?? meta?.matchedTemplateId ?? '',
       paperMeta: overlay.paperMeta,
       items: rows,
     });
@@ -100,7 +111,7 @@ export function createGradingController(deps = {}) {
     if (!snap.activeFileName || snap.sourceKind === 'none') return;
     const sourceItems = session.getSourceItems();
     if (!sourceItems.length) return;
-    const tpl = getTemplate();
+    const tpl = displayedTemplate(snap.activeFileName);
     const cacheKey = buildCacheKey(snap.sourceKind, snap.activeFileName, snap.activeFileMtime);
     const resultsById = {};
     const manualScoresById = {};
@@ -113,6 +124,7 @@ export function createGradingController(deps = {}) {
       name: snap.activeFileName,
       mtimeMs: snap.activeFileMtime,
       templateId: tpl?.id || '',
+      pageSide: tpl?.pageSide,
       templateName: tpl?.name || 'AI 自动切分试卷',
       questions: session.getQuestions().map((q) => ({ ...q, box: q.box ? { ...q.box } : q.box })),
       items: sourceItems,
@@ -140,6 +152,8 @@ export function createGradingController(deps = {}) {
       // ScoreOverlay delegates to session; session is the single source for current items/questions.
       overlay.setQuestions(items);
       overlay.setPaperMeta({
+        templateId: run.templateId || '',
+        pageSide: run.pageSide,
         templateName: run.templateName,
         sourceFile: `${run.fileName || ''}`,
         paperIndex: snapshotIdentity().paperIndex,
@@ -206,18 +220,18 @@ export function createGradingController(deps = {}) {
       if (!commitOutcome?.dirty) {
         if (totals.unresolved > 0) {
           hooks.setStatus?.(
-            `评卷完成：${totals.unresolved} 道题标记为“待核”，可在右侧详细打分单查看依据与直接定分。按 Space 进入下一份。`,
-            'ok',
+            `${formatBaseStatus(totals)}可在右侧查看依据并定分。`,
+            'info',
           );
         } else {
           hooks.setStatus?.(
-            `评卷完成：建议总分 ${totals.earned} / ${totals.max} 分（得分率 ${totals.rate !== null ? totals.rate.toFixed(1) : '—'}%）。按 Space 进入下一份。`,
+            `${formatBaseStatus(totals)}按 Space 进入下一份。`,
             'ok',
           );
         }
       }
     }
-    if (!queueSession || queueSession.isPageTokenCurrent(run.pageToken)) {
+    if (!commitOutcome?.dirty && (!queueSession || queueSession.isPageTokenCurrent(run.pageToken))) {
       await hooks.maybeScheduleAutoNext?.(completeEvent, run.pageToken.fileKey, {
         pageToken: run.pageToken,
         completionId: `run-${run.runSeq}`,
@@ -299,6 +313,7 @@ export function createGradingController(deps = {}) {
 
     return startProtectedWholeRun(
       async (run) => {
+        if (options?.previewQuestions?.length) return options.previewQuestions;
         if (tplAtStart && tplAtStart.questions?.length > 0) {
           return tplAtStart.questions.map((q) => ({ ...q, box: { ...q.box } }));
         }
@@ -306,7 +321,10 @@ export function createGradingController(deps = {}) {
         hooks.setProgressPill?.('AI 识别题目中…');
         try {
           const fullImg = exportLayoutJpeg(run.paperCanvas, { quality: 0.9 });
-          const detected = await getDefaultPostJson()('/api/layout/detect', { image: fullImg }, { signal: run.abort.signal });
+          const detected = await getDefaultPostJson()('/api/layout/detect', {
+            image: fullImg,
+            ...(run.expectedConfigVersion ? { expectedConfigVersion: run.expectedConfigVersion } : {}),
+          }, { signal: run.abort.signal });
           if (!runSession.isRunCurrent(run)) return null;
           const questions = detected.questions || [];
           if (questions.length) {
@@ -351,7 +369,10 @@ export function createGradingController(deps = {}) {
           const baseList = active?.questions || hintAtStart;
           const detected = await getDefaultPostJson()(
             '/api/layout/detect',
-            { image: fullImg, hintQuestions: baseList },
+            {
+              image: fullImg, hintQuestions: baseList,
+              ...(run.expectedConfigVersion ? { expectedConfigVersion: run.expectedConfigVersion } : {}),
+            },
             { signal: run.abort.signal },
           );
           if (!runSession.isRunCurrent(run)) return null;
@@ -361,13 +382,8 @@ export function createGradingController(deps = {}) {
             err.alreadyReported = true;
             throw err;
           }
-          const merged = detected.questions.map((dq, i) => {
-            const match =
-              baseList.find((bq) => bq.question.replace(/\s/g, '') === dq.question.replace(/\s/g, '')) ||
-              baseList[i];
-            return match ? { ...match, box: dq.box } : dq;
-          });
-          return merged;
+          const matches = matchTemplateQuestions(detected.questions, baseList, { byPosition: true });
+          return detected.questions.map((dq, i) => matches[i] ? { ...matches[i], box: dq.box } : dq);
         } catch (err) {
           if (run.abort.signal.aborted || !runSession.isRunCurrent(run)) return null;
           if (!err.alreadyReported) {
@@ -432,6 +448,9 @@ export function createGradingController(deps = {}) {
 
   function getRestorableCacheEntry(cached) {
     if (!cached) return cached;
+    if (cached.fromPersistedRecord && cached.record?.recordVersion) {
+      writer.bindSavedVersion?.(snapshotIdentity().folderKey, cached.name || cached.record.fileName, cached.record.recordVersion);
+    }
     const canvas = hooks.getPaperCanvas?.() || null;
     const materialized = materializeCacheEntryImages(cached, {
       canvas,

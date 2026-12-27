@@ -322,12 +322,28 @@
         "maxScore": 5
       },
       {
+        "key": "front#2:1",
+        "qNum": "1",
+        "side": "front",
+        "label": "正-1（第2项）",
+        "header": "正-1（第2项） (5分)",
+        "maxScore": 5
+      },
+      {
         "key": "front:3",
         "qNum": "3",
         "side": "front",
         "label": "正-3",
         "header": "正-3 (5分)",
         "maxScore": 5
+      },
+      {
+        "key": "back#2:1",
+        "qNum": "1",
+        "side": "back",
+        "label": "背-1（第2项）",
+        "header": "背-1（第2项） (4分)",
+        "maxScore": 4
       },
       {
         "key": "back:2",
@@ -355,7 +371,7 @@
         "scoreRate": null,
         "unresolvedQuestions": [],
         "questionScores": {
-          "back:1": {
+          "back#2:1": {
             "score": 0,
             "maxScore": 4,
             "status": "done",
@@ -389,10 +405,10 @@
         "maxTotal": 14,
         "scoreRate": null,
         "unresolvedQuestions": [
-          "正-1"
+          "正-1（第2项）"
         ],
         "questionScores": {
-          "front:1": {
+          "front#2:1": {
             "score": null,
             "maxScore": 5,
             "status": "needs_review",
@@ -404,7 +420,7 @@
             "status": "done",
             "manual": false
           },
-          "back:1": {
+          "back#2:1": {
             "score": 4,
             "maxScore": 4,
             "status": "done",
@@ -613,6 +629,16 @@
         "back:2": {
           "avg": null,
           "maxScore": 3,
+          "count": 0
+        },
+        "front#2:1": {
+          "avg": null,
+          "maxScore": 5,
+          "count": 0
+        },
+        "back#2:1": {
+          "avg": null,
+          "maxScore": 4,
           "count": 0
         }
       },

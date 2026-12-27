@@ -30,7 +30,13 @@ export function scanPairing(ordered, index) {
 // Always pair the full duplex input first. A side-only run retains its source page
 // and student numbers and uses the same saved records as the full run.
 export function dailyScanPages(files, mode, scope) {
-  const pages = scanOrder(files, mode);
+  const pages = scanOrder(files, mode).map((page, i, ordered) => ({
+    ...page,
+    pairing: {
+      ...scanPairing(ordered, i),
+      partnerSize: page.singleSided ? 0 : ordered[i ^ 1]?.size ?? 0,
+    },
+  }));
   if (singleScanSide(mode) || !['front', 'back'].includes(scope)) return pages;
   return pages.filter(p => p.side === scope).map(p => ({ ...p, sideOnly: true }));
 }

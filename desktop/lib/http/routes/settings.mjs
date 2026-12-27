@@ -19,7 +19,6 @@ import {
   buildExecutionPlan,
   canonicalModelId,
   modelCheckKey,
-  DEEPSEEK_OFFICIAL_BASE,
 } from '../../../public/shared/execution-plan.js';
 import { readJsonBody, sendJson } from '../io.mjs';
 
@@ -43,8 +42,29 @@ function withPlan(store, config, publicShape, dailyMode) {
   };
 }
 
+// An editable form can target an unsaved model, key or endpoint. Only check results
+// for the exact saved selection may influence subsequent grading.
+function matchesSavedProbe(provider, tasks) {
+  const active = provider.active;
+  const google = active === 'google';
+  const profile = provider.customProfiles.find((p) => p.base === active);
+  const key = google ? provider.googleApiKey : provider.customKeys[active];
+  const models = google ? provider.googleModels : profile?.models;
+  const expected = new Set(
+    Object.values(models || {})
+      .filter((id) => id && !(google && isDecisionsModel(id)))
+      .map((id) => modelCheckKey(active, id)),
+  );
+  return (
+    tasks.length === expected.size &&
+    tasks.every(
+      (t) => t.base === active && t.key === key && expected.has(t.checkKey),
+    )
+  );
+}
+
 // Pure request-shape normalization: invalid client input becomes statusCode 400 (never 500).
-function buildConfigInputPatch(body, currentProvider) {
+function buildConfigInputPatch(body, currentProvider, currentNetwork) {
   const nextProvider = { ...currentProvider };
   let networkPatch;
   try {
@@ -95,7 +115,8 @@ function buildConfigInputPatch(body, currentProvider) {
         nextProvider.customProfiles = (nextProvider.customProfiles || []).filter(
           (p) => p.base !== base,
         );
-        if (nextProvider.customKeys) delete nextProvider.customKeys[base];
+        nextProvider.customKeys = { ...nextProvider.customKeys };
+        delete nextProvider.customKeys[base];
         if (nextProvider.active === base) nextProvider.active = 'google';
       }
     }
@@ -120,7 +141,28 @@ function buildConfigInputPatch(body, currentProvider) {
     if (!Number.isInteger(err?.statusCode)) err.statusCode = 400;
     throw err;
   }
-  return { nextProvider, networkPatch };
+  // A successful connection belongs to the credentials and network path used
+  // for that test. Keep capability exclusions independent of key changes.
+  const proxyChanged = networkPatch && networkPatch.proxyUrl !== (currentNetwork?.proxyUrl || '');
+  if (body.provider || proxyChanged) {
+    const keyFor = (p, base) => base === 'google' ? p.googleApiKey : p.customKeys?.[base];
+    nextProvider.modelChecks = Object.fromEntries(
+      Object.entries(currentProvider.modelChecks || {}).filter(([id, check]) => {
+        const base = id.split('|')[0];
+        return !check.ok || (!proxyChanged && keyFor(currentProvider, base) === keyFor(nextProvider, base));
+      }),
+    );
+  }
+  return {
+    ...(body.grading ? { grading: body.grading } : {}),
+    ...(body.scanner ? { scanner: body.scanner } : {}),
+    ...(body.ui && typeof body.ui === 'object' ? { ui: body.ui } : {}),
+    ...(networkPatch ? { network: networkPatch } : {}),
+    ...(typeof body.activeTemplateId === 'string'
+      ? { activeTemplateId: body.activeTemplateId }
+      : {}),
+    ...(body.provider || proxyChanged ? { provider: nextProvider } : {}),
+  };
 }
 
 export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
@@ -146,22 +188,9 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
 
   router.on('POST', '/api/config', async (req, res) => {
     const body = await readJsonBody(req);
-    const current = await store.loadConfig();
-    const { nextProvider, networkPatch } = buildConfigInputPatch(
-      body,
-      current.provider,
+    const saved = await store.saveConfig(({ provider, network }) =>
+      buildConfigInputPatch(body, provider, network),
     );
-
-    const saved = await store.saveConfig({
-      ...(body.grading ? { grading: body.grading } : {}),
-      ...(body.scanner ? { scanner: body.scanner } : {}),
-      ...(body.ui && typeof body.ui === 'object' ? { ui: body.ui } : {}),
-      ...(networkPatch ? { network: networkPatch } : {}),
-      ...(typeof body.activeTemplateId === 'string'
-        ? { activeTemplateId: body.activeTemplateId }
-        : {}),
-      provider: nextProvider,
-    });
     const effectiveProxy = await safeResolveEffectiveProxy(
       saved.network?.proxyUrl || '',
     );
@@ -188,9 +217,9 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
   router.on('POST', '/api/provider/import-env', async (req, res) => {
     const body = await readJsonBody(req);
     const parsed = parseDecisionsEnv(String(body.text || ''));
-    const saved = await store.saveConfig({
-      provider: { googleApiKey: parsed.DECISIONS_API_KEY },
-    });
+    const saved = await store.saveConfig(({ provider, network }) =>
+      buildConfigInputPatch({ provider: { googleApiKey: parsed.DECISIONS_API_KEY } }, provider, network),
+    );
     const fingerprints = await keyFingerprints({
       DECISIONS_API_KEY: parsed.DECISIONS_API_KEY,
     });
@@ -198,7 +227,7 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
       ok: true,
       multiKeyFallback: parsed.multiKeyFallback,
       fingerprint: fingerprints[0],
-      config: store.publicConfig(saved),
+      config: withPlan(store, saved, store.publicConfig(saved)),
     });
   });
 
@@ -233,6 +262,7 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
       body.target && typeof body.target === 'object' ? body.target : null;
     const tasks = [];
     const seen = new Set();
+    let skippedDecisions = false;
     const pushTask = (providerKind, base, model, key) => {
       const m = String(model || '').trim();
       if (!m) return;
@@ -263,11 +293,17 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
           ? t.modelList
           : Object.values(slots).filter(Boolean);
         for (const m of candidates) {
-          if (!isDecisionsModel(String(m)))
-            pushTask('google', 'google', String(m), key);
+          if (isDecisionsModel(String(m))) skippedDecisions = true;
+          else pushTask('google', 'google', String(m), key);
         }
       } else {
-        const base = normalizeBase(t.base || DEEPSEEK_OFFICIAL_BASE);
+        // Never infer an endpoint for a credential typed into a custom form.
+        let base;
+        try {
+          base = normalizeBase(typeof t.base === 'string' ? t.base.trim() : '');
+        } catch (err) {
+          throw Object.assign(err, { statusCode: 400 });
+        }
         const providerKind = isDeepSeekBase(base) ? 'deepseek' : 'custom';
         const key = String(
           t.apiKey || config.provider.customKeys?.[base] || '',
@@ -277,8 +313,12 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
           : t.models && typeof t.models === 'object'
             ? Object.values(t.models)
             : [t.model || ''];
-        for (const m of models)
-          pushTask(providerKind, base, String(m || ''), key);
+        for (const m of models) {
+          if (typeof m === 'string') pushTask(providerKind, base, m, key);
+        }
+        if (!tasks.length) {
+          throw Object.assign(new Error('请先填写要测试的模型 ID。'), { statusCode: 400 });
+        }
       }
     } else {
       // Probe current saved active provider's distinct models.
@@ -286,8 +326,8 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
       if (active === 'google') {
         const key = config.provider.googleApiKey || '';
         for (const m of Object.values(config.provider.googleModels || {})) {
-          if (!isDecisionsModel(String(m)))
-            pushTask('google', 'google', String(m), key);
+          if (isDecisionsModel(String(m))) skippedDecisions = true;
+          else pushTask('google', 'google', String(m), key);
         }
       } else {
         const profile = (config.provider.customProfiles || []).find(
@@ -306,9 +346,10 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
       return sendJson(res, 200, {
         ok: false,
         mode: 'vision',
+        skippedDecisions,
         lines: [
           proxyLine,
-          '未找到需要测试的生成式视觉模型（原生 Decisions 槽请用精细/复核视觉模型单独测试，或使用原有文本连接检查）。',
+          '未找到可测试的生成式视觉模型。本次未测试 Decisions 快判。',
         ],
         results: [],
       });
@@ -330,17 +371,35 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
       });
     }
 
-    const nextChecks = { ...(config.provider.modelChecks || {}) };
-    for (const r of results) {
-      nextChecks[r.checkKey] = {
-        ok: r.ok === true,
-        code: r.category || (r.ok ? 'ok' : 'format'),
-        at: Date.now(),
-      };
+    const stillMatches = ({ provider, network }) =>
+      matchesSavedProbe(provider, tasks) && network?.proxyUrl === config.network?.proxyUrl;
+    let saved;
+    if (
+      !t?.apiKey &&
+      stillMatches(config) &&
+      results.some((r) => (!r.inconclusive && r.category !== 'auth') ||
+        config.provider.modelChecks?.[r.checkKey]?.ok)
+    ) {
+      const latest = await store.saveConfig((current) => {
+        // The teacher may have changed the saved profile while the model was responding.
+        if (!stillMatches(current)) return null;
+        const modelChecks = { ...current.provider.modelChecks };
+        for (const r of results) {
+          if (r.inconclusive || r.category === 'auth') {
+            // A failed recheck cancels a past pass, without disabling this model.
+            if (modelChecks[r.checkKey]?.ok) delete modelChecks[r.checkKey];
+            continue;
+          }
+          modelChecks[r.checkKey] = {
+            ok: r.ok,
+            code: r.category,
+            at: Date.now(),
+          };
+        }
+        return { provider: { modelChecks } };
+      });
+      if (stillMatches(latest)) saved = latest;
     }
-    const saved = await store.saveConfig({
-      provider: { modelChecks: nextChecks },
-    });
 
     const deepseekProbePassed = results.some(
       (r) => r.ok && r.base && isDeepSeekBase(r.base),
@@ -348,9 +407,10 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
     const lines = [
       proxyLine,
       '测试使用程序生成的随机短码小图（非学生试卷，同端点同模型去重，每次探针会产生少量 Token 用量）；手写效果请用「试判本页」验证。',
+      ...(skippedDecisions ? ['本次未测试 Decisions 快判，请另用极速或智能模式试判。'] : []),
       ...results.map((r) => `${r.model}：${r.message}`),
     ];
-    const shape = {
+    const shape = saved && {
       ...store.publicConfig(saved),
       network: {
         ...(saved.network || { proxyUrl: '' }),
@@ -361,10 +421,11 @@ export function registerSettingsRoutes(router, { store, effectiveFetcher }) {
     return sendJson(res, 200, {
       ok: results.every((r) => r.ok),
       mode: 'vision',
+      skippedDecisions,
       lines,
       results: results.map(({ dedupeModel, ...rest }) => rest),
       deepseekProbePassed,
-      config: withPlan(store, saved, shape),
+      ...(saved && { config: withPlan(store, saved, shape) }),
     });
   });
 

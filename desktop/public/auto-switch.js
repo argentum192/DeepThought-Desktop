@@ -29,6 +29,7 @@ export function evaluateAutoNext({
   stageMode = 'graded',
   queueLength = 0,
   remainingUngraded = 0,
+  pendingPages = 0,
   completedNormally = false,
   errorCount = 0,
   unresolvedCount = 0,
@@ -72,7 +73,7 @@ export function evaluateAutoNext({
     return {
       action: 'done',
       reason: 'all_graded',
-      message: `当前列表全部 ${queueLength} 份试卷均已批阅完成，自动切换已结束。`,
+      message: `已评 ${queueLength} 页${pendingPages ? `，其中 ${pendingPages} 页待核` : '，定分完成'}，自动切换已结束。`,
     };
   }
 

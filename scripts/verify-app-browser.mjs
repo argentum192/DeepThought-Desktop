@@ -142,10 +142,33 @@ function createParallelCheck() {
       await waitInPage(`${el}.offsetWidth > 0 && !${el}.disabled`, id + " enabled");
       await ev(`${el}.click()`);
     };
+    const confirmDemo = async () => {
+      await waitInPage("document.getElementById('firstPaperDialog').open", "first scan check");
+      assert.equal(await ev("document.getElementById('firstPaperMode').value"), "single");
+      assert.equal(await ev("document.getElementById('firstPaperTemplate').value"), "");
+      assert.equal(await ev("document.getElementById('btnFirstPaperConfirm').disabled"), true);
+      const before = calls.length;
+      await ev(`(() => {
+        const sel = document.getElementById('firstPaperTemplate');
+        sel.value = ${JSON.stringify(templateId)};
+        sel.dispatchEvent(new Event('change', {bubbles: true}));
+      })()`);
+      await waitInPage("document.querySelector('#firstPaperPreview .edit-box')", "actual scan box preview");
+      assert.equal(await ev("document.getElementById('btnFirstPaperConfirm').disabled"), true);
+      await click("firstPaperDemoAck");
+      assert.equal(calls.length, before, "preview must not send a scan");
+      await click("btnFirstPaperConfirm");
+      await waitInPage("!document.getElementById('firstPaperDialog').open", "confirmed scan");
+    };
     const start = async (count) => {
+      if (await ev("document.getElementById('folderQueuePane').hidden")) {
+        await click(await ev("document.getElementById('gradedWrap').hidden") ? "btnToggleQueuePane" : "btnToggleQueuePaneGraded");
+      }
       await click("btnBatchGrade");
+      if (await ev("document.getElementById('activeTemplateSelect').value === ''")) await confirmDemo();
       await waitInPage("document.getElementById('paperBatchDialog').open", "batch dialog");
       assert.equal(await ev("document.getElementById('paperBatchMeter').max"), count);
+      assert.equal(await ev("document.getElementById('paperBatchPauseOnUnresolved').checked"), false);
       await click("btnBatchStart");
     };
     const finish = async (message, count) => {
@@ -161,8 +184,9 @@ function createParallelCheck() {
     await ev(`document.getElementById('emptyFolderPathInput').value = ${JSON.stringify(folder)}`);
     await ev("document.getElementById('btnEmptyOpenPath').click()");
     await waitInPage("document.getElementById('appStatusBadge').textContent.includes('0/7')", "scan list");
-    assert.equal(await ev("document.getElementById('activeTemplateSelect').value"), templateId);
+    assert.equal(await ev("document.getElementById('activeTemplateSelect').value"), "", "old demo preference ignored");
     await click("btnStartGrading");
+    await confirmDemo();
     await waitInPage(
       `document.getElementById('appStatusBadge').textContent.includes('1/7') &&
         document.getElementById('totalScoreValue').textContent === '3' &&
@@ -280,8 +304,8 @@ async function main() {
     };
 
     await waitInPage(
-      `document.getElementById('appStatusBadge').textContent.includes('模型已就绪')`,
-      "app booted and badge ready",
+      `document.getElementById('appStatusBadge').textContent.includes('已配置 · 未验证')`,
+      "an untested key is not a validated model",
     );
     if (parallel) {
       const result = await parallel.run({ tmp, app, browser, waitInPage });
@@ -384,7 +408,7 @@ async function main() {
 
     await ev(`document.getElementById('btnStartGrading').click()`);
     await waitInPage(
-      `document.getElementById('gradeProgressPill').textContent.includes('全部') || document.getElementById('gradeProgressPill').textContent.includes('待核')`,
+      `document.getElementById('gradeProgressPill').textContent.includes('已定分') || document.getElementById('gradeProgressPill').textContent.includes('待核')`,
       "sample paper graded to completion",
     );
     const gradedInfo = await ev(

@@ -2,6 +2,7 @@
 // and reference canvas helpers. Renders via DOM + callbacks only (no fetch / persistence).
 
 import { formatFileSize } from './references.js';
+import { isDemoTemplate, realTemplatePreference } from './choice.js';
 
 export function createTemplatesView({
   getElement,
@@ -38,10 +39,14 @@ export function createTemplatesView({
   } = {}) {
     const sel = el('activeTemplateSelect');
     if (!sel) return;
-    const prev = sel.value || configActiveTemplateId || '';
+    const prev = sel.value || realTemplatePreference(configActiveTemplateId);
     sel.replaceChildren();
     const d = getDoc();
 
+    const placeholder = d.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = '请选择模板或 AI 切题';
+    sel.appendChild(placeholder);
     const autoMatchOpt = d.createElement('option');
     autoMatchOpt.value = '__auto_match__';
     autoMatchOpt.textContent = '按扫描顺序套用正反模板';
@@ -52,6 +57,7 @@ export function createTemplatesView({
       opt.value = tpl.id;
       const sideLabel = formatSideTag(tpl.pageSide && tpl.pageSide !== 'auto' ? tpl.pageSide : '');
       opt.textContent = `${sideLabel ? `[${sideLabel}] ` : ''}${tpl.name}（${tpl.questions.length}题）`;
+      if (isDemoTemplate(tpl.id)) opt.textContent = '[演示] ' + opt.textContent;
       sel.appendChild(opt);
     }
     const autoOpt = d.createElement('option');
@@ -61,8 +67,8 @@ export function createTemplatesView({
 
     if (prev && [...sel.options].some((o) => o.value === prev)) {
       sel.value = prev;
-    } else if (templates[0]) {
-      sel.value = templates[0].id;
+    } else {
+      sel.value = '';
     }
     renderSidebar({ templates, editingTemplateId });
   }

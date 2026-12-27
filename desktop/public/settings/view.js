@@ -12,6 +12,9 @@ import {
   buildExecutionPlan,
   isDeepSeekOfficialBase,
 } from '../shared/execution-plan.js';
+import { providerStatus } from './provider-status.js';
+
+import { showPaddingPercent } from '../app/workbench-controls.js';
 
 export function createSettingsView({
   getElement,
@@ -37,7 +40,6 @@ export function createSettingsView({
 
   // Explicit user toggles of simple/advanced mode per select value (not persisted until save).
   const modeOverrides = new Map();
-  let syncingFold = false;
 
   function findProfile(cfg, selectedValue) {
     if (
@@ -82,11 +84,21 @@ export function createSettingsView({
     return 'simple';
   }
 
+  function showModelFields(mode) {
+    const advanced = mode === 'advanced';
+    const row = el('cfgCustomSimpleModelRow');
+    if (row) row.hidden = advanced;
+    const fold = el('cfgAdvancedFold');
+    if (fold && fold.open !== advanced) fold.open = advanced;
+  }
+
   function setSettingsMode(mode, cfg = callbacks.getConfig?.()) {
     const sel = val('cfgProviderActive');
     if (sel && sel !== 'google') {
       modeOverrides.set(sel, mode === 'advanced' ? 'advanced' : 'simple');
-      if (cfg) renderProviderFields(cfg, sel);
+      // Expanding a section must not reload the saved profile over the unsaved form.
+      showModelFields(mode);
+      refreshPreviewFromForm(cfg);
     }
   }
 
@@ -112,16 +124,41 @@ export function createSettingsView({
     setText('cfgCapabilityNote', noteText);
     if (el('cfgCapabilityNote')) el('cfgCapabilityNote').hidden = !noteText;
 
-    const policyNote =
-      plan.paper?.strategy === 'single-model'
-        ? '当前为单模型阅卷台：每题只调用 1 次主评模型，不触发复核或自动终审。'
-        : plan.paper?.strategy === 'multi-generative'
-          ? `当前为自定义多模型阅卷台（主评 ${plan.paper.primaryModel}${plan.paper.reviewModel ? '，复核 ' + plan.paper.reviewModel : ''}${plan.paper.carbonModel ? '，终审 ' + plan.paper.carbonModel : ''}）。`
-          : '';
+    const draft = Boolean(trimVal(provider.active === 'google' ? 'cfgGoogleKey' : 'cfgCustomKey')) ||
+      plan.configVersion !== buildExecutionPlan(cfg.provider).configVersion;
+    const status = providerStatus(cfg);
+    setText('cfgKeyBadge', draft ? '表单未保存' : status.label);
+    if (el('cfgKeyBadge')) el('cfgKeyBadge').title = draft ? '保存后才会启用此配置' : status.detail;
+    return plan;
+  }
+
+  // The scoring tab reflects the saved provider, not a draft in the connection tab.
+  function renderPolicyCapabilities(cfg) {
+    const { paper } = buildExecutionPlan(cfg.provider);
+    const single = paper.strategy === 'single-model';
+    const decisionsOnly = paper.strategy === 'decisions-only';
+    const disabled = {
+      cfgMode: paper.available && !paper.allowCarbonStage,
+      cfgThreshold: single,
+      cfgCompareAll: paper.available && !paper.allowReviewStage,
+      cfgReviewThreshold: decisionsOnly,
+    };
+    for (const [id, inactive] of Object.entries(disabled)) {
+      const input = el(id);
+      if (input) input.disabled = inactive;
+    }
+    setText('cfgReviewThresholdLabel', single ? '主评自评门槛' : '复核自评门槛');
+    const policyNote = single
+      ? '单模型每题只主评 1 次。主评自评低于门槛或证据不足时交教师确认。快判、独立复核和自动终审设置暂不生效，原设置保留。'
+      : decisionsOnly
+        ? '当前仅可快判。低于快判阈值的题目交教师确认，不执行独立复核或终审。'
+        : paper.strategy === 'multi-generative'
+          ? `主评 ${paper.primaryModel}，复核 ${paper.reviewModel}，${paper.carbonModel ? '终审 ' + paper.carbonModel : '无独立终审，分歧交教师确认'}。`
+          : paper.available && !paper.allowCarbonStage
+            ? '未配置独立终审模型，分歧交教师确认。' : '';
     setText('cfgPolicyCapabilityNote', policyNote);
     if (el('cfgPolicyCapabilityNote'))
       el('cfgPolicyCapabilityNote').hidden = !policyNote;
-    return plan;
   }
 
   function renderProviderFields(cfg, selectedValue = null) {
@@ -136,11 +173,7 @@ export function createSettingsView({
       setVal('cfgGoogleReview', cfg.provider.googleModels.review);
       setVal('cfgGoogleCarbon', cfg.provider.googleModels.carbon);
       setVal('cfgGoogleKey', '');
-      setText(
-        'cfgKeyBadge',
-        cfg.provider.hasGoogleApiKey ? 'Google Key 已配置' : '未配置密钥',
-      );
-      renderCapabilitySummary(cfg);
+      refreshPreviewFromForm(cfg);
       return;
     }
 
@@ -210,22 +243,6 @@ export function createSettingsView({
       : stageVals.review || stageVals.decision || stageVals.carbon;
     setVal('cfgCustomSingleModel', profile ? singleId : '');
 
-    const hasKey = profile
-      ? (cfg.provider.customKeyBases || []).includes(profile.base)
-      : false;
-    setText(
-      'cfgKeyBadge',
-      isDeepSeekEntry
-        ? hasKey
-          ? 'DeepSeek Key 已配置'
-          : '未配置密钥'
-        : hasKey
-          ? '自定义 Key 已配置'
-          : '未配置密钥',
-    );
-
-    const mode = getSettingsMode(cfg, valSel);
-    const isSimple = mode === 'simple';
     if (el('cfgCustomNameLabel'))
       el('cfgCustomNameLabel').hidden = isDeepSeekEntry;
     if (el('cfgCustomBaseLabel'))
@@ -234,15 +251,7 @@ export function createSettingsView({
       el('cfgDeepSeekModelLabel').hidden = !isDeepSeekEntry;
     if (el('cfgCustomSingleModelLabel'))
       el('cfgCustomSingleModelLabel').hidden = isDeepSeekEntry;
-    if (el('cfgCustomSingleModelRow'))
-      el('cfgCustomSingleModelRow').hidden = !isSimple;
-
-    const fold = el('cfgAdvancedFold');
-    syncingFold = true;
-    if (fold)
-      fold.open =
-        !isSimple || (isDeepSeekEntry && fold.dataset.userToggled === 'true');
-    syncingFold = false;
+    showModelFields(getSettingsMode(cfg, valSel));
 
     if (el('cfgDeepSeekBaseNote')) {
       el('cfgDeepSeekBaseNote').hidden = !isDeepSeekEntry;
@@ -291,17 +300,15 @@ export function createSettingsView({
       review: trimVal('cfgCustomReview'),
       carbon: trimVal('cfgCustomCarbon'),
     };
-    const effectiveBase =
-      valSel === '__new_custom__'
-        ? trimVal('cfgCustomBase') || 'https://unsaved.local/v1'
-        : valSel;
+    const effectiveBase = isDeepSeekEntry ? valSel :
+      trimVal('cfgCustomBase') || 'https://unsaved.local/v1';
     const previewModels =
       isSimple && isDeepSeekEntry
         ? (() => {
             const m = el('cfgDeepSeekModel')?.value || DEEPSEEK_DEFAULT_MODEL;
             return { decision: m, review: m, carbon: m };
           })()
-        : isSimple && trimVal('cfgCustomSingleModel')
+        : isSimple
           ? (() => {
               const m = trimVal('cfgCustomSingleModel');
               return { decision: m, review: m, carbon: m };
@@ -363,6 +370,7 @@ export function createSettingsView({
       sel.value = 'google';
     }
     renderProviderFields(cfg, sel.value);
+    renderPolicyCapabilities(cfg);
 
     setVal('cfgMode', cfg.grading.mode || 'AUTO');
     setVal('cfgConcurrency', cfg.grading.concurrency ?? 3);
@@ -375,6 +383,7 @@ export function createSettingsView({
     if (el('cfgCompareAll'))
       setChecked('cfgCompareAll', Boolean(cfg.grading.compareAll));
     setVal('cfgCropPadding', cfg.scanner?.cropPadding ?? 0.012);
+    showPaddingPercent(el);
 
     setVal('cfgFolderPath', cfg.scanner?.folderPath || '');
     setVal('cfgSortOrder', 'name-asc');
@@ -510,7 +519,7 @@ export function createSettingsView({
   function setProviderLog(text) {
     const log = el('providerTestLog');
     if (!log) return;
-    log.hidden = false;
+    log.hidden = !text;
     log.textContent = text;
   }
 
@@ -576,6 +585,7 @@ export function createSettingsView({
   return {
     renderForm,
     renderProviderFields,
+    renderPolicyCapabilities,
     readProviderFormValues,
     readPolicyFormValues,
     readFolderFormValues,
@@ -591,14 +601,14 @@ export function createSettingsView({
     getSettingsMode,
     setSettingsMode,
     syncAdvancedFoldToggle: () => {
-      if (syncingFold) return;
       const fold = el('cfgAdvancedFold');
       if (!fold) return;
       const sel = val('cfgProviderActive');
       if (!sel || sel === 'google') return;
-      const open = Boolean(fold.open);
-      fold.dataset && (fold.dataset.userToggled = open ? 'true' : 'false');
-      setSettingsMode(open ? 'advanced' : 'simple');
+      const mode = fold.open ? 'advanced' : 'simple';
+      if (mode === getSettingsMode()) return false;
+      setSettingsMode(mode);
+      return true;
     },
     setText,
   };

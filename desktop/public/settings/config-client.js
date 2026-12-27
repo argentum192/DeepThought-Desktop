@@ -10,7 +10,8 @@ export function deepMergeConfig(base, patch) {
   if (!isPlainObject(patch)) return out;
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    if (isPlainObject(v) && isPlainObject(out[k])) out[k] = deepMergeConfig(out[k], v);
+    // The server supplies the complete check map, including removals after key changes.
+    if (k !== 'modelChecks' && isPlainObject(v) && isPlainObject(out[k])) out[k] = deepMergeConfig(out[k], v);
     else out[k] = structuredClone(v);
   }
   return out;

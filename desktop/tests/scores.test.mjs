@@ -57,18 +57,19 @@ test('B01 pending is not unresolved: explicit done/maxScore/status drive tone an
   const completed = computeRuntimeTotals(runtimeItems({ manualFirst: true, thirdDone: true }));
   assert.equal(completed.earned, 1.5);
   assert.equal(completed.max, 10);
-  assert.equal(completed.rate, 15);
+  assert.equal(completed.rate, null, 'unresolved scores have no final rate');
   assert.equal(completed.manualCount, 1);
   assert.equal(completed.unresolved, 1);
   assert.equal(completed.doneCount, 3);
 
   const withoutManual = computeRuntimeTotals(runtimeItems({ manualFirst: false, thirdDone: true }));
   assert.equal(withoutManual.earned, 3.5);
-  assert.equal(withoutManual.rate, 35);
+  assert.equal(withoutManual.rate, null);
 
   const thirdPending = computeRuntimeTotals(runtimeItems({ manualFirst: true, thirdDone: false }));
   assert.equal(thirdPending.doneCount, 2);
   assert.equal(thirdPending.unresolved, 0);
+  assert.equal(thirdPending.rate, null);
 });
 
 test('B01 record adapter matches runtime numeric contract and handles explicit pending slots', () => {
@@ -81,7 +82,7 @@ test('B01 record adapter matches runtime numeric contract and handles explicit p
   assert.deepEqual(recTotals, {
     earned: 1.5,
     max: 10,
-    rate: 15,
+    rate: null,
     totalCount: 3,
     doneCount: 3,
     unresolved: 1,
@@ -98,6 +99,9 @@ test('B01 record adapter matches runtime numeric contract and handles explicit p
   ]);
   assert.equal(partial.doneCount, 2);
   assert.equal(partial.unresolved, 0);
+  assert.equal(partial.rate, null);
+  allDoneQuestions[2].manualScore = 0;
+  assert.equal(computeRecordTotals(allDoneQuestions).rate, 15, 'manual zero completes grading');
 });
 
 test('B01 report layer keeps its own pairing/average rules while sharing effective score and round1', () => {

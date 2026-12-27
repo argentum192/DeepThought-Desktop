@@ -8,6 +8,7 @@ import {
   buildScannerPatch,
 } from '../public/settings/controller.js';
 import { createConfigClient } from '../public/settings/config-client.js';
+import { createDeferred } from './helpers/deferred.mjs';
 
 function makeEl(tag = 'div') {
   const listeners = {};
@@ -27,7 +28,7 @@ function makeEl(tag = 'div') {
   };
 }
 
-function makeRig() {
+function makeRig(probeResponse) {
   const ids = [
     'cfgProviderActive', 'cfgGooglePanel', 'cfgCustomPanel', 'cfgGoogleDecision', 'cfgGoogleReview',
     'cfgGoogleCarbon', 'cfgGoogleKey', 'cfgCustomName', 'cfgCustomBase', 'cfgCustomKey', 'cfgCustomDecision',
@@ -38,6 +39,8 @@ function makeRig() {
     'cfgProxyUrl', 'cfgProxyDetected', 'cfgModelDatalist', 'providerTestLog', 'folderDiagLog',
     'btnSavePolicy', 'btnSaveProvider', 'btnSaveFolderSettings', 'btnTestProvider', 'btnClearGoogleKey',
     'btnFetchCustomModels', 'btnSettingsPickFolder', 'btnCheckFolder', 'cfgEnvFile',
+    'cfgCustomSimpleModelRow', 'cfgCustomSingleModel', 'cfgAdvancedFold',
+    'providerTestStatusText', 'cfgPolicyCapabilityNote', 'cfgReviewThresholdLabel',
   ];
   const els = Object.fromEntries(ids.map((id) => [id, makeEl(id === 'cfgProviderActive' || id === 'cfgMode' || id === 'cfgSortOrder' ? 'select' : 'div')]));
   let serverCfg = {
@@ -90,7 +93,7 @@ function makeRig() {
       return { ok: true, fingerprint: 'FP123', multiKeyFallback: true, config: { ...serverCfg, provider: { ...serverCfg.provider, hasGoogleApiKey: true } } };
     }
     if (url === '/api/provider/models') return { models: ['mock-vision-a', 'mock-vision-b', 'mock-vision-c'] };
-    if (url === '/api/provider/test') return { lines: ['快判：连接正常（模拟）', '复核：连接正常（模拟）'] };
+    if (url === '/api/provider/test') return probeResponse || { lines: ['快判：连接正常（模拟）', '复核：连接正常（模拟）'] };
     if (url === '/api/folder/select') {
       serverCfg.scanner.folderPath = body.folderPath;
       return { ok: true, folder: {} };
@@ -107,6 +110,7 @@ function makeRig() {
   const view = createSettingsView({
     getElement: (id) => els[id] || null,
     doc: { createElement: (t) => makeEl(t) },
+    callbacks: { getConfig: () => configClient.get() },
   });
   view.renderForm(configClient.get());
   const alerts = [];
@@ -134,6 +138,55 @@ function makeRig() {
 
   return { controller, view, els, configClient, requests, patches, alerts, statuses, cancelled, refreshed };
 }
+
+test('单模型只启用主评自评门槛，暂不生效的设置不会被提交，切回原供应商恢复', async () => {
+  const { controller, els, patches } = makeRig();
+  controller.bindEvents();
+  els.cfgProviderActive.value = '__new_custom__';
+  await els.cfgProviderActive.dispatch('change');
+  els.cfgCustomName.value = 'Example';
+  els.cfgCustomBase.value = 'https://provider.example/v1';
+  els.cfgCustomSingleModel.value = 'vision';
+  els.cfgCustomKey.value = 'dummy';
+  await els.cfgCustomKey.dispatch('input');
+  assert.equal(els.cfgKeyBadge.textContent, '表单未保存');
+  assert.equal(els.cfgMode.disabled, false);
+  await controller.saveProvider();
+  assert.match(els.cfgKeyBadge.textContent, /未验证/);
+  assert.match(els.cfgPolicyCapabilityNote.textContent, /快判、独立复核和自动终审设置暂不生效/);
+  assert.equal(els.cfgReviewThresholdLabel.textContent, '主评自评门槛');
+  for (const id of ['cfgMode', 'cfgThreshold', 'cfgCompareAll']) assert.equal(els[id].disabled, true);
+  assert.equal(els.cfgReviewThreshold.disabled, false);
+  els.cfgReviewThreshold.value = '0.93';
+  await controller.savePolicy();
+  const patch = patches.at(-1).grading;
+  assert.equal(patch.reviewThreshold, 0.93);
+  for (const key of ['mode', 'threshold', 'compareAll']) assert.equal(Object.hasOwn(patch, key), false);
+  els.cfgProviderActive.value = 'google';
+  await els.cfgProviderActive.dispatch('change');
+  els.cfgGoogleKey.value = 'dummy';
+  await controller.saveProvider();
+  for (const id of ['cfgMode', 'cfgThreshold', 'cfgCompareAll']) assert.equal(els[id].disabled, false);
+  assert.equal(els.cfgReviewThresholdLabel.textContent, '复核自评门槛');
+});
+
+test('试连明确标识未测快判，修改 Key 后过期提示与晚到的响应都不会误报', async () => {
+  const probe = createDeferred();
+  const { controller, els } = makeRig(probe.promise);
+  controller.bindEvents();
+  const old = controller.testProvider();
+  els.cfgGoogleKey.value = 'dummy';
+  await els.cfgGoogleKey.dispatch('input');
+  probe.resolve({ ok: true, mode: 'vision', skippedDecisions: true, lines: ['模拟读图通过'] });
+  assert.equal((await old).reason, 'stale');
+  assert.equal(els.providerTestStatusText.textContent, '');
+  await controller.testProvider();
+  assert.match(els.providerTestStatusText.textContent, /未测试 Decisions/);
+  els.cfgGoogleReview.value = 'other';
+  await els.cfgGoogleReview.dispatch('input');
+  assert.equal(els.providerTestStatusText.textContent, '');
+  assert.equal(els.providerTestLog.hidden, true);
+});
 
 test('B07 form -> patch whitelist drops extra keys and preserves types/defaults', () => {
   const p = buildProviderPatch({
@@ -184,6 +237,7 @@ test('B07 provider Google/custom switch, fake keys, proxy and key hygiene via co
   assert.equal(r.els.cfgGooglePanel.hidden, true);
   r.els.cfgCustomName.value = '自定义视觉';
   r.els.cfgCustomBase.value = 'http://127.0.0.1:12345/v1';
+  r.view.setSettingsMode('advanced');
   r.els.cfgCustomDecision.value = 'm-d';
   r.els.cfgCustomReview.value = 'm-r';
   r.els.cfgCustomCarbon.value = 'm-c';
@@ -206,6 +260,39 @@ test('B07 provider Google/custom switch, fake keys, proxy and key hygiene via co
   assert.ok(r.els.providerTestLog.textContent.includes('模拟'));
   const ctrlSrc = await import('node:fs').then((fs) => fs.readFileSync(new URL('../public/settings/controller.js', import.meta.url), 'utf8'));
   assert.doesNotMatch(ctrlSrc, /\bfetch\s*\(/, 'settings controller never calls raw global fetch directly');
+});
+
+test('展开与收起高级设置保留自定义草稿，测试和保存只使用可见模式', async () => {
+  const { controller, els, requests, patches } = makeRig();
+  controller.bindEvents();
+  els.cfgProviderActive.value = '__new_custom__';
+  await els.cfgProviderActive.dispatch('change');
+  const draft = {
+    cfgCustomName: '本地测试',
+    cfgCustomBase: 'https://provider.example/v1',
+    cfgCustomSingleModel: 'simple-vision',
+    cfgCustomKey: 'dummy-typed-key',
+  };
+  for (const [id, value] of Object.entries(draft)) els[id].value = value;
+  for (const open of [true, false, true]) {
+    els.cfgAdvancedFold.open = open;
+    await els.cfgAdvancedFold.dispatch('toggle');
+    assert.equal(els.cfgCustomSimpleModelRow.hidden, open);
+    for (const [id, value] of Object.entries(draft))
+      assert.equal(els[id].value, value);
+    if (open && !els.cfgCustomReview.value)
+      els.cfgCustomReview.value = 'advanced-vision';
+    assert.equal(els.cfgCustomReview.value, 'advanced-vision');
+    await controller.testProvider();
+    assert.deepEqual(requests.at(-1).body.target.modelsList, [
+      open ? 'advanced-vision' : 'simple-vision',
+    ]);
+  }
+  await controller.useSingleModelOnly();
+  assert.equal(
+    patches.at(-1).provider.upsertCustomProfile.models.review,
+    'advanced-vision',
+  );
 });
 
 test('B07 env import, clear key, policy, folder settings and check folder all preserved', async () => {

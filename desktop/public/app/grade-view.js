@@ -50,6 +50,8 @@ export function createGradeView(deps) {
       resultsById,
       manualScoresById,
       paperMeta: {
+        templateId: cached.record?.templateId ?? cached.templateId ?? "",
+        pageSide: cached.record?.pageSide || cached.pageSide,
         templateName: cached.templateName,
         sourceFile: `${state.activeFileName || ""}`,
         paperIndex: state.paperIndex,
@@ -67,16 +69,20 @@ export function createGradeView(deps) {
 
   function updateTotalsBar() {
     const t = scoreOverlay.computeTotals();
+    const finalized = t.totalCount > 0 && t.doneCount === t.totalCount && !t.unresolved;
+    const label = $("totalScoreLabel");
+    if (label) label.textContent = finalized ? "本页得分" : "已得";
     $("totalScoreValue").textContent =
-      t.doneCount > 0 ? String(t.earned) : "--";
-    $("totalScoreMax").textContent = `/ ${t.max} 分`;
+      t.doneCount > t.unresolved ? String(t.earned) : "--";
+    $("totalScoreMax").textContent = finalized ? `/ ${t.max} 分` : "分";
     const rateEl = $("totalScoreRate");
     if (rateEl) {
-      if (t.rate !== null) {
+      if (finalized && t.rate !== null) {
         rateEl.hidden = false;
         rateEl.textContent = `${t.rate.toFixed(0)}%`;
       } else {
         rateEl.hidden = true;
+        rateEl.textContent = "";
       }
     }
     const card = $("totalScoreValue").closest(".total-score-card");
@@ -89,9 +95,9 @@ export function createGradeView(deps) {
       $("gradeProgressPill").textContent =
         `评分中 ${t.doneCount} / ${t.totalCount}`;
     } else if (t.unresolved > 0) {
-      $("gradeProgressPill").textContent = `完成 · ${t.unresolved} 题待核`;
+      $("gradeProgressPill").textContent = `${t.unresolved} 题待核`;
     } else {
-      $("gradeProgressPill").textContent = `全部 ${t.totalCount} 题已评完`;
+      $("gradeProgressPill").textContent = `${t.totalCount} 题已定分`;
     }
 
     const strip = $("gradeStatsStrip");

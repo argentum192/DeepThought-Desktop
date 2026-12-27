@@ -1,5 +1,5 @@
 import { scanOrder, scanPairing, singleScanSide } from '../../public/scan-order.js';
-import { effectiveScore, round1 } from '../../public/shared/scores.js';
+import { effectiveScore, isScoreInRange, round1 } from '../../public/shared/scores.js';
 import { naturalNameCompare } from '../folder-service.mjs';
 
 const SIDE_ORDER = { front: 0, single: 1, auto: 2, back: 3, '': 4 };
@@ -98,6 +98,11 @@ export function buildMergedScoreReport({
       maxTotal += m;
       if (Number.isFinite(q.manualScore)) manualCount++;
       const eff = effectiveScore(q);
+      if (!isScoreInRange(eff, m)) {
+        throw Object.assign(new Error(`「${fileName}」第 ${q.question || '?'} 题的历史成绩超出 0 至 ${m} 分，请先修正再导出。`), {
+          code: 'INVALID_SCORE', statusCode: 409,
+        });
+      }
       if (Number.isFinite(eff)) {
         earned += eff;
       } else {
@@ -148,17 +153,24 @@ export function buildMergedScoreReport({
   // without matching ids, assign each occurrence its own unused column.
   const registerQuestions = (side, questions) => {
     const used = new Set();
-    return questions.map((q) => {
+    const slots = questions.map((q) => {
       const qNum = String(q.question || '').trim() || '未命名';
       const key = `${side}:${qNum}`;
       if (!qNumSides.has(qNum)) qNumSides.set(qNum, new Set());
       qNumSides.get(qNum).add(side);
       if (!groups.has(key)) groups.set(key, []);
       const group = groups.get(key);
-      let col = group.find((c) => q.id && c.id === q.id && !used.has(c))
-        || group.find((c) => !used.has(c));
+      const maxScore = Number(q.maxScore) || 0;
+      const exact = group.find((c) => q.id && c.id === q.id && c.maxScore === maxScore && !used.has(c));
+      if (exact) used.add(exact);
+      return { q, qNum, maxScore, group, exact };
+    });
+    // Reserve every exact match before an older question can claim its column.
+    return slots.map(({ q, qNum, maxScore, group, exact }) => {
+      if (exact) return exact;
+      let col = group.find((c) => !used.has(c) && c.maxScore === maxScore);
       if (!col) {
-        col = { side, id: q.id, question: qNum, maxScore: q.maxScore, occurrence: group.length + 1 };
+        col = { side, id: q.id, question: qNum, maxScore, occurrence: group.length + 1 };
         group.push(col);
         rawCols.push(col);
       }

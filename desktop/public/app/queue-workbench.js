@@ -1,5 +1,8 @@
 import { createQueueSession } from "../queue/session.js";
 import { createQueueController } from "../queue/controller.js";
+import { SAMPLE_PAGE_TEMPLATE, realTemplatePreference } from "../templates/choice.js";
+import { createFirstPaper } from "./first-paper.js";
+import { buildExecutionPlan } from "../shared/execution-plan.js";
 import { createExportView } from "../export/view.js";
 import { createExportController } from "../export/controller.js";
 import {
@@ -17,7 +20,6 @@ export function createQueueWorkbench(deps) {
     getActiveQueueFiles,
     getActiveTemplate,
     getCachedEntryForQueueItem,
-    gradeCurrentPaper,
     isAutoMatchSelected,
     recordWriter,
     renderFolderDiagnostics,
@@ -38,6 +40,31 @@ export function createQueueWorkbench(deps) {
   const $ = deps.getElement;
 
   let queueController = null;
+  const firstPaper = createFirstPaper(deps);
+
+  async function gradeCurrentPaper(options = {}) {
+    if (state.activeSourceKind === "sample" && !buildExecutionPlan(state.config).paper.available) {
+      deps.navigation.navigate("settings", "provider");
+      return { started: false, reason: "not_configured" };
+    }
+    if (!await firstPaper.ensure()) return { started: false, reason: "not_checked" };
+    const sample = state.activeSourceKind === "sample";
+    const current = getActiveQueueFiles().find((page) => page.key === state.activeFileKey);
+    if (!sample && (!firstPaper.isApproved() || !current ||
+      Number(current.mtimeMs || 0) !== Number(state.activeFileMtime || 0))) {
+      setStatus("当前扫描页已变化，请重新打开并核对。", "error");
+      return { started: false, reason: "page_changed" };
+    }
+    const { paper } = buildExecutionPlan(state.config);
+    if (!paper.available) {
+      setStatus(paper.reason, "error");
+      return { started: false, reason: "not_configured" };
+    }
+    return deps.getGradingController().gradeCurrentPaper({
+      ...options,
+      previewQuestions: sample ? undefined : firstPaper.questionsFor(current),
+    });
+  }
 
   const queueSession = createQueueSession({
     state,
@@ -89,10 +116,15 @@ export function createQueueWorkbench(deps) {
         isAutoMatchSelected() && getActiveTemplate()
           ? ` · 自动套用「${getActiveTemplate().name}」`
           : "",
+      prepareRealTemplates: () => {
+        firstPaper.forgetDemo();
+        const select = $("activeTemplateSelect");
+        const { scanner, activeTemplateId } = state.config || {};
+        select.value = realTemplatePreference(select.value, scanner) ||
+          realTemplatePreference(activeTemplateId, scanner);
+      },
       selectSampleTemplate: () => {
-        if (state.templates.some((t) => t.id === "tpl-chemistry-18-4-single")) {
-          $("activeTemplateSelect").value = "tpl-chemistry-18-4-single";
-        }
+        $("activeTemplateSelect").value = SAMPLE_PAGE_TEMPLATE;
       },
       onPageNeedsRecheck: (message) => {
         setStatus(message, "error");
@@ -207,6 +239,8 @@ export function createQueueWorkbench(deps) {
   }
 
   return {
+    firstPaper,
+    gradeCurrentPaper,
     queueSession,
     queueController,
     exportView,

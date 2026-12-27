@@ -20,15 +20,26 @@ const args = ['--test'];
 // Match plain substring, not a bracket regex character class like [e2e-local]!
 if (mode === 'unit') args.push('--test-skip-pattern', 'e2e-local');
 if (mode === 'e2e') args.push('--test-name-pattern', 'e2e-local');
-args.push('desktop/tests/*.test.mjs');
+// The native lifecycle suites share port 4318. Avoid timing out on each
+// other's port locks while still taking the lock against other test runs.
+if (mode !== 'unit') args.push('--test-concurrency=1');
+if (mode === 'e2e') {
+  const dir = path.join(repoRoot, 'desktop', 'tests');
+  const suites = fs.readdirSync(dir).filter((name) => name.endsWith('.test.mjs') &&
+    fs.readFileSync(path.join(dir, name), 'utf8').includes('e2e-local'));
+  if (!suites.length) throw new Error('No e2e-local tests found');
+  args.push(...suites.map((name) => path.join(dir, name)));
+} else {
+  args.push('desktop/tests/*.test.mjs');
+}
 
 const env = { ...process.env };
 if (mode !== 'unit' && !env.PAPER_GRADER_TEST_EXE) {
   // Reuse an already built launcher EXE so mtime changes on version.mjs do not
   // force an MSVC compile on machines that build with -PrebuiltLauncherExe.
   for (const candidate of [
-    path.join(repoRoot, 'build', 'launcher', 'PaperGrader.exe'),
     path.join(repoRoot, 'release', 'desktop-win-x64', 'PaperGrader.exe'),
+    path.join(repoRoot, 'build', 'launcher', 'PaperGrader.exe'),
   ]) {
     if (fs.existsSync(candidate)) {
       env.PAPER_GRADER_TEST_EXE = candidate;

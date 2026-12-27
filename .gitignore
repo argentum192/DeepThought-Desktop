@@ -3,6 +3,7 @@ node_modules/
 
 # User runtime data and secrets
 desktop/data/
+/2026-12-25-hygiene/
 .env
 .env.*
 !.env.example

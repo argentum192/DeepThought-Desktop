@@ -1,4 +1,6 @@
 import { deriveQueueViewModel } from "../queue/selectors.js";
+import { providerStatus } from "../settings/provider-status.js";
+import { buildExecutionPlan } from "../shared/execution-plan.js";
 import {
   renderQueueList,
   renderQueueChrome,
@@ -14,7 +16,6 @@ export function createStageUi(deps) {
     getCachedEntryForQueueItem,
     getQueueController,
     getScanMetaForFile,
-    hasConfiguredProviderKey,
     isAutoMatchSelected,
     scoreOverlay,
     selectTemplateForEditing,
@@ -25,11 +26,16 @@ export function createStageUi(deps) {
   const $ = deps.getElement;
 
   function updateAppStatusBadge() {
-    const keyReady = hasConfiguredProviderKey();
     const badge = $("appStatusBadge");
     if (!badge) return;
-    badge.classList.toggle("ready", keyReady);
-    const modelLabel = keyReady ? "模型已就绪" : "模型未配置";
+    const status = providerStatus(state.config);
+    const start = $("btnStartGrading");
+    if (start) {
+      const setup = state.activeSourceKind === "sample" && !buildExecutionPlan(state.config).paper.available;
+      start.innerHTML = setup ? "先配置模型 <kbd>Space</kbd>" : "开始阅卷 <kbd>Space</kbd>";
+    }
+    badge.classList.toggle("ready", status.kind === "tested");
+    const modelLabel = status.label;
     if (state.folder.configured && !state.folder.missing) {
       const queue = getActiveQueueFiles();
       const gradedCnt = queue.filter((f) =>
@@ -42,9 +48,7 @@ export function createStageUi(deps) {
     } else {
       badge.textContent = modelLabel;
     }
-    badge.title = keyReady
-      ? badge.textContent
-      : "在设置中导入 .env 文件或填写 API Key";
+    badge.title = status.detail;
   }
 
   function updatePaperCounter() {
@@ -271,6 +275,11 @@ export function createStageUi(deps) {
       getScanMeta: sequenceMeta,
     });
 
+    const pending = $("btnNextPending");
+    if (pending) {
+      pending.hidden = !model.pendingCount;
+      pending.textContent = `下一处待核 · ${model.pendingCount} 页`;
+    }
     const viewSwitch = $("queueViewSwitch");
     if (viewSwitch) {
       for (const btn of viewSwitch.querySelectorAll("[data-qview]")) {

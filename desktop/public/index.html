@@ -9,6 +9,9 @@
     <link rel="stylesheet" href="daily.css" />
     <link rel="stylesheet" href="ui/chrome.css" />
     <link rel="stylesheet" href="ui/seasonal.css" />
+    <link rel="stylesheet" href="single-trial.css" />
+    <link rel="stylesheet" href="first-paper.css" />
+    <link rel="stylesheet" href="ui/workbench.css" />
     <script type="module" src="ui/chrome.js"></script>
   </head>
   <body>
@@ -37,12 +40,12 @@
         </div>
       </div>
       <nav class="nav-tabs" aria-label="主导航">
-        <button id="navGrade" class="nav-tab" aria-current="page">
+        <button id="navGrade" class="nav-tab" aria-current="page" title="按题给分，导出成绩表">
           <svg class="icon" aria-hidden="true">
             <use href="icons.svg#desk" /></svg
           >阅卷台
         </button>
-        <button class="nav-tab" id="navDaily">
+        <button class="nav-tab" id="navDaily" title="按空给分，在原卷套印批改标记">
           <svg class="icon" aria-hidden="true">
             <use href="icons.svg#list" /></svg
           >逐空批阅
@@ -108,6 +111,7 @@
             >成绩导出
           </button>
         </div>
+        <p class="workspace-hint">阅卷台按题给分，可导出成绩表。需要在原卷套印，请选「逐空批阅」。两个工作区共用扫描目录，成绩分别保存。</p>
         <div id="folderControlsBar" class="bar-group">
           <button
             id="btnToggleQueuePane"
@@ -194,12 +198,14 @@
             待阅列表
           </button>
           <div class="total-score-card">
-            <span class="total-label">建议总分</span>
+            <span class="total-label" id="totalScoreLabel">本页得分</span>
             <strong id="totalScoreValue" class="total-num">--</strong>
             <span id="totalScoreMax" class="total-max">/ -- 分</span>
             <span id="totalScoreRate" class="total-rate" hidden></span>
           </div>
           <span id="gradeProgressPill" class="status-pill">正在评分…</span>
+          <button id="btnNextPending" type="button" class="btn secondary" hidden
+            title="打开下一张待核页，定位待核题，不启动评分">下一处待核</button>
           <div id="gradeStatsStrip" class="grade-stats-strip" hidden></div>
           <div class="bar-spacer"></div>
 
@@ -385,6 +391,12 @@
               <button type="button" class="qfilter-chip" data-qfilter="graded">
                 已评
               </button>
+              <button type="button" class="qfilter-chip" data-qfilter="pending">
+                待核
+              </button>
+              <button type="button" class="qfilter-chip" data-qfilter="finalized">
+                已定分
+              </button>
             </div>
           </div>
           <div id="folderQueueList" class="queue-list"></div>
@@ -422,6 +434,9 @@
                 切页后自动开始阅卷
               </label>
             </details>
+            <button id="btnCheckFirstPaper" type="button" class="btn secondary btn-xs queue-export-btn">
+              核对首卷
+            </button>
             <button
               id="btnBatchGrade"
               type="button"
@@ -631,8 +646,14 @@
         <button id="stop" disabled title="停止派发新任务，等待已发出的请求保存">暂停连批</button>
       </section>
       <div class="run-strip row">
-        <progress id="meter" max="1" value="0" aria-label="批阅进度"></progress>
-        <strong id="progress"></strong>
+        <strong id="progress" title="已评页可能仍有分数待教师确认"></strong>
+        <progress id="meter" max="1" value="0" aria-label="定分进度"></progress>
+        <strong id="dailySettled" role="status" title="本次批阅范围内分数已齐且无配对疑问的页数"></strong>
+        <span id="dailyPending" hidden></span>
+        <span id="dailyUnplaced" hidden></span>
+        <span id="dailyMaskState"></span>
+        <span id="dailyPairingStatus" role="status" hidden></span>
+        <button id="confirmDailyPairing" type="button" hidden>核对配对</button>
         <span
           id="singleModelBanner"
           class="single-model-banner"
@@ -693,8 +714,8 @@
           <div class="results-head row">
             <h2 id="score">逐空结果</h2>
             <span class="red-pen-group">
-              <button id="scoreReview" title="跳到下一张分数待核的试卷">
-                分数待核
+              <button id="scoreReview" title="跳到下一处待核，填分后按 Enter 保存并继续">
+                下一处待核
               </button>
               <button
                 id="redPenCapEgg"
@@ -751,6 +772,7 @@
 
           <div id="scoreTools" class="row" hidden>
             <button id="pendingOnly" aria-pressed="false">仅看待核</button>
+            <span id="dailyReviewHint" hidden>Enter 保存并继续</span>
             <button id="markMode" aria-pressed="false">调整落笔位置</button>
           </div>
           <div id="positionTools" hidden>
@@ -1138,8 +1160,8 @@
                   <label id="conflictPolicyLabel"
                     >智能批阅分数冲突
                     <select id="conflictPolicy">
-                      <option value="review">采用复核分（默认）</option>
-                      <option value="human">留给教师确认</option>
+                      <option value="human">留给教师确认（默认）</option>
+                      <option value="review">采用复核分</option>
                     </select>
                   </label>
                   <button id="applyConflicts" disabled>
@@ -1466,7 +1488,7 @@
               />
             </label>
             <label>
-              复核自评门槛
+              <span id="cfgReviewThresholdLabel">复核自评门槛</span>
               <input
                 id="cfgReviewThreshold"
                 type="number"
@@ -1478,6 +1500,7 @@
           </div>
           <label title="范围 0–0.06，原图直接切题">
             切题边缘留白比例
+            <output id="cropPaddingPercent" for="cfgCropPadding"></output>
             <input
               id="cfgCropPadding"
               type="number"
@@ -1488,7 +1511,7 @@
           </label>
           <label class="check-row">
             <input id="cfgPointComparison" type="checkbox" />
-            逐项展示得分、扣分与分歧明细
+            按得分点逐项核验并展示明细
           </label>
           <label class="check-row">
             <input id="cfgCompareAll" type="checkbox" />
@@ -1558,11 +1581,11 @@
                 step="0.5"
               />
             </label>
-            <label class="check-row auto-next-pause-check">
-              <input id="cfgAutoNextPauseOnUnresolved" type="checkbox" />
-              有待核题时暂停切换
-            </label>
           </div>
+          <label class="check-row auto-next-pause-check">
+            <input id="cfgAutoNextPauseOnUnresolved" type="checkbox" />
+            有待核题时暂停自动切页（也作为并行批阅的初始选项）
+          </label>
           <label class="check-row">
             <input id="cfgAutoGradeOnOpen" type="checkbox" />
             切页后自动开始阅卷
@@ -1578,11 +1601,55 @@
       </div>
     </main>
 
+    <dialog id="firstPaperDialog" aria-labelledby="firstPaperTitle">
+      <header>
+        <h2 id="firstPaperTitle">核对首卷</h2>
+        <span id="firstPaperSource"></span>
+      </header>
+      <div class="first-paper-body">
+        <div class="first-paper-fields">
+          <label>扫描方式<select id="firstPaperMode"></select></label>
+          <details id="firstPaperOrder" open>
+            <summary>扫描顺序 · 最多预览前两份</summary>
+            <table id="firstPaperOrderRows" aria-label="试卷与扫描文件"></table>
+          </details>
+          <p id="firstPaperMissing" hidden></p>
+          <label>阅卷方式<select id="firstPaperTemplate"></select></label>
+          <div id="firstPaperPair" hidden>
+            <label>正面模板<select id="firstPaperFront"></select></label>
+            <label>背面模板<select id="firstPaperBack"></select></label>
+          </div>
+          <p id="firstPaperHint"></p>
+          <button id="btnFirstPaperDetect" class="btn secondary" hidden>发送样页给 AI 切题</button>
+          <label id="firstPaperDemoNote" hidden>
+            <input type="checkbox" id="firstPaperDemoAck" />
+            我已核对题框，确认本队列使用化学演示模板
+          </label>
+        </div>
+        <div class="first-paper-images">
+          <div class="first-paper-tools">
+            <span>拖动题框或四角调整</span>
+            <button id="btnFirstPaperZoom" class="btn ghost btn-xs">放大查看</button>
+            <button id="btnFirstPaperReset" class="btn ghost btn-xs">重置题框</button>
+          </div>
+          <div id="firstPaperPreview"></div>
+        </div>
+      </div>
+      <footer>
+        <span id="firstPaperStatus" role="status"></span>
+        <button id="btnFirstPaperCancel" type="button" class="btn secondary">取消</button>
+        <button id="btnFirstPaperConfirm" type="button" class="btn primary">确认核对</button>
+      </footer>
+    </dialog>
     <dialog id="paperBatchDialog" aria-labelledby="paperBatchTitle">
       <h2 id="paperBatchTitle">并行批阅未评页</h2>
       <p id="paperBatchPlan"></p>
       <progress id="paperBatchMeter" value="0" max="1" aria-label="本批保存进度"></progress>
       <p id="paperBatchStatus" role="status"></p>
+      <label class="inline-check">
+        <input id="paperBatchPauseOnUnresolved" type="checkbox" />
+        有待核页时暂停派发（仅本批）
+      </label>
       <p class="hint">
         只处理本次队列中没有成绩的页面。模型服务可能收费。暂停后，已提交评分的页面会继续批完并保存。
       </p>

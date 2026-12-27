@@ -89,6 +89,63 @@ test('整卷批次先配对再跳过已评页，使用批次开始时的模板�
   assert.equal((await run).saved, 3);
 });
 
+test('双面队列固定选正面模板时显示冲突页数，取消不启动，确认后仍允许固定使用', async (t) => {
+  const input = options();
+  input.templates[0].pageSide = 'front';
+  const elements = new Map();
+  const getElement = (id) => {
+    if (!elements.has(id))
+      elements.set(
+        id,
+        Object.assign(new EventTarget(), {
+          classList: { toggle() {} },
+          showModal() {
+            this.open = true;
+          },
+          close() {
+            this.open = false;
+          },
+        }),
+      );
+    return elements.get(id);
+  };
+  getElement('activeTemplateSelect').value = 'F';
+  let permit = false,
+    checks = 0;
+  const prompts = [];
+  const dispose = bindPaperBatch({
+    getElement,
+    state: { config: input.config, templates: input.templates, gradeRecords: {} },
+    getActiveQueueFiles: () => input.queue,
+    getActiveFolderKey: () => input.folderKey,
+    getCachedEntryForQueueItem: () => null,
+    cancelAutoNext() {},
+    confirmTemplateConflict: (msg) => {
+      prompts.push(msg);
+      return permit;
+    },
+    recordWriter: {
+      flush: async () => {
+        checks++;
+        return false;
+      },
+    },
+  });
+  t.after(dispose);
+  getElement('btnBatchGrade').dispatchEvent(new Event('click'));
+  assert.match(getElement('paperBatchPlan').textContent, /背面用「F」.*标为正面/);
+  assert.match(getElement('paperBatchStatus').textContent, /2 页的面次/);
+  getElement('btnBatchStart').dispatchEvent(new Event('click'));
+  await nextTurn();
+  assert.equal(prompts.length, 1);
+  assert.equal(checks, 0);
+  permit = true;
+  getElement('btnBatchStart').dispatchEvent(new Event('click'));
+  await nextTurn();
+  assert.equal(prompts.length, 2);
+  assert.equal(checks, 1);
+});
+
 test('示例卷和已变化的扫描件不能从旧队列启动连批', () => {
   for (const [state, hint] of [
     [{ activeSourceKind: 'sample' }, /示例卷/],
@@ -122,18 +179,21 @@ test('示例卷和已变化的扫描件不能从旧队列启动连批', () => {
 
 test('不同页面的自动题框仅用于对应页，切题和评分携带相同配置版本', async () => {
   const plan = planPaperBatch({ ...options(), templateId: '__ai_auto__' });
+  assert.ok(plan.expectedGradingPolicy);
   const result = await runPaperBatch(plan, {
     ...images,
     detect: async (body) => {
       assert.equal(body.onlyUngraded, true);
       assert.equal(body.folderKey, plan.folderKey);
       assert.equal(body.expectedConfigVersion, plan.expectedConfigVersion);
+      assert.equal(body.expectedGradingPolicy, plan.expectedGradingPolicy);
       assert.equal(body.image, body.sourceFile);
       if (body.sourceFile === '1.png') await nextTurn();
       return { questions: [question(body.sourceFile)] };
     },
     postPaper: async ({ body }) => {
       assert.equal(body.expectedConfigVersion, plan.expectedConfigVersion);
+      assert.equal(body.expectedGradingPolicy, plan.expectedGradingPolicy);
       assert.equal(body.items[0].questionDef.id, body.sourceFile);
       assert.equal(body.items[0].image[0], body.sourceFile);
       return done();
