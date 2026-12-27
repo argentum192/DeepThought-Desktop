@@ -934,9 +934,18 @@ test('C01 templates: CRUD, encoded dynamic IDs, reference docs, error types and 
   });
   assert.equal(badDataUrlRef.status, 400);
 
+  const beforeRubric = fetcher.modelCalls.length;
+  const stale = await api(base, '/api/rubric/generate', {
+    method: 'POST',
+    body: { question: '1', maxScore: 3, cropImage: PNG_DATA_URL, expectedConfigVersion: 'stale' },
+  });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.json.code, 'CONFIG_CHANGED');
+  assert.equal(fetcher.modelCalls.length, beforeRubric, 'no rubric sent to a different provider');
   const gen = await api(base, '/api/rubric/generate', {
     method: 'POST',
     body: {
+      expectedConfigVersion: (await api(base, '/api/config')).json.configVersion,
       question: '1',
       title: '力学',
       maxScore: 3,
@@ -983,6 +992,51 @@ function gradingItems(prefix = '') {
 function parseNdjson(text) {
   return text.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
 }
+
+test('并行批卷的自动切题和题目评分共享同一上限，模型配置变化时停止发送', async (t) => {
+  const respond = createContractFetcher();
+  let active = 0, peak = 0;
+  const { base } = await startGroup(t, {
+    seedConfig: {
+      provider: { active: 'google', googleApiKey: 'synthetic-layout-test' },
+      grading: { concurrency: 2 },
+    },
+    fetcher: async (...args) => {
+      peak = Math.max(peak, ++active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return await respond(...args);
+      } finally {
+        active--;
+      }
+    },
+  });
+  const args = { onlyUngraded: true, expectedConfigVersion: (await api(base, '/api/config')).json.configVersion };
+  const layout = (sourceFile) => api(base, '/api/layout/detect', {
+    method: 'POST', body: { ...args, sourceFile, image: PNG_DATA_URL },
+  });
+  const [first, second, graded] = await Promise.all([
+    layout('one.png'), layout('two.png'),
+    api(base, '/api/grade/paper', {
+      method: 'POST', body: { ...args, sourceFile: 'sample.png', items: gradingItems() },
+    }),
+  ]);
+  assert.equal(first.json.questions.length, 2);
+  assert.equal(second.json.questions.length, 2);
+  assert.equal(parseNdjson(graded.text).at(-1).persisted, true);
+  assert.equal(peak, 2);
+  const existing = await api(base, '/api/layout/detect', {
+    method: 'POST',
+    body: { ...args, image: PNG_DATA_URL, folderKey: '__local__', sourceFile: 'sample.png' },
+  });
+  assert.equal(existing.json.code, 'ALREADY_GRADED');
+  assert.equal((await layout(123)).status, 400);
+  args.expectedConfigVersion = 'outdated';
+  const changed = await layout('new.png');
+  assert.equal(changed.status, 409);
+  assert.equal(changed.json.code, 'CONFIG_CHANGED');
+  assert.equal(respond.modelCalls.length, 4);
+});
 
 test('C01 grading: classify-side, empty crops 400, NDJSON+history, forceReview, single failure, disconnect, write failure', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'pg-c01-grading-'));

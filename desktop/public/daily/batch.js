@@ -1,5 +1,10 @@
 import { parseRules } from '../daily-rules.js';
 import {
+  createTaskLimiter,
+  normalizeConcurrency,
+  runConcurrent,
+} from '../shared/concurrency.js';
+import {
   MAX_DAILY_BLANKS,
   MIN_DAILY_BLANKS,
   parseDecisionRules,
@@ -171,6 +176,7 @@ export function validatePageBlanksResponse(
  */
 export async function runDailyGrade({
   batch,
+  concurrency,
   pages,
   currentIndex = 0,
   records,
@@ -188,8 +194,11 @@ export async function runDailyGrade({
   buildKey,
   onStart = () => {},
   onPageStart = () => {},
+  onPageSaved = () => {},
+  onFailure = () => {},
   isStopRequested = () => false,
 } = {}) {
+  const limit = batch ? normalizeConcurrency(concurrency) : 1;
   const requestedMode = VALID_GRADE_MODES.includes(decisionPrefs?.mode)
     ? decisionPrefs.mode
     : 'detail';
@@ -265,6 +274,16 @@ export async function runDailyGrade({
     reviewRequested: 0,
   };
 
+  // Stop both producers before releasing a failed job's slot. Already sent
+  // requests still own their page and must finish validating and committing.
+  let failure;
+  const shouldStop = () => Boolean(failure) || isStopRequested();
+  function onError(error, page) {
+    if (failure) return;
+    failure = error || new Error('批阅失败');
+    onFailure(failure, page);
+  }
+  const runLimited = createTaskLimiter(limit, { shouldStop, onError });
   const queue =
     cross && (pendingCount(records) || plans.front || plans.back)
       ? createCrossReview({
@@ -275,17 +294,16 @@ export async function runDailyGrade({
           folder: folderSnapshot,
           repository,
           usage,
-          isStopRequested,
+          concurrency: limit,
+          runLimited,
+          isStopRequested: shouldStop,
+          onError,
           onProgress: cross.onProgress ?? (() => {}),
         })
       : null;
 
-  let flush = false;
-  try {
-    queue?.pump();
-    for (const p of targets) {
-      queue?.check();
-      if (queue && isStopRequested()) break;
+  async function gradePage(p) {
+    try {
       const rulesText = rulesSnapshot[p.side];
       const sidePositions = Object.hasOwn(positionsSnapshot, p.side)
         ? positionsSnapshot[p.side]
@@ -297,8 +315,7 @@ export async function runDailyGrade({
 
       onPageStart(p);
       const image = await loadImage(p);
-      queue?.check();
-      if (queue && isStopRequested()) break;
+      if (shouldStop()) return;
       let nextBlanks;
       if (mode === 'detail') {
         const res = await requestGrade({
@@ -342,19 +359,36 @@ export async function runDailyGrade({
       }
 
       // Commit to IndexedDB first; update memory map only after transaction completes.
-      await repository.saveRecord(requestKey, nextBlanks);
-      records.set(p.name, nextBlanks);
+      const saved = await repository.saveRecord(requestKey, nextBlanks, {
+        onlyIfMissing: batch,
+      });
+      records.set(p.name, Array.isArray(saved) ? saved : nextBlanks);
       gradedCount += 1;
       usage.pages = gradedCount;
-
+      onPageSaved(p, usage);
+      if (shouldStop()) return;
       queue?.enqueue(p);
-      if (isStopRequested()) break;
       queue?.pump();
+    } catch (error) {
+      onError(error, p);
+      throw error;
     }
-    flush = !isStopRequested();
-  } finally {
-    await queue?.finish(flush);
   }
+
+  try {
+    queue?.pump();
+    await runConcurrent(targets, limit, (p) => runLimited(() => gradePage(p)), {
+      shouldStop,
+    });
+  } catch (error) {
+    onError(error);
+  }
+  try {
+    await queue?.finish(!shouldStop());
+  } catch (error) {
+    onError(error);
+  }
+  if (failure) throw failure;
 
   const stopped = isStopRequested();
   return {

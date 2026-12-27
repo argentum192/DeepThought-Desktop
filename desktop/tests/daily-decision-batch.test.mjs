@@ -226,7 +226,7 @@ test('D-STEP3 runDailyGrade rejects incomplete/mismatched/invalid new-mode respo
   let calls = 0;
   await assert.rejects(
     runDailyGrade({
-      batch: true, pages, currentIndex: 0, records: records2, folderKey: 'D',
+      batch: true, concurrency: 1, pages, currentIndex: 0, records: records2, folderKey: 'D',
       rulesBySide: { front: '1(1) | 2 | A', back: 'b1 | 1 | C' }, positions: {},
       decisionPrefs: { mode: 'fast', threshold: 0.98 },
       repository: {

@@ -155,6 +155,7 @@ function makeDailyModelFetcher(state) {
       }
       state.gradeCalls++;
       const rules = JSON.parse(body.contents[0].parts[0].text);
+      if (state.gradeGate) await state.gradeGate;
       if (state.hangFirstCall && state.gradeCalls === state.callOffset + 1) {
         state.firstCallStarted = true;
         // Delay long enough for UI pause click to land while page 1 is still in flight, but complete cleanly.
@@ -554,7 +555,13 @@ async function runD02BrowserChecks({
   );
   await sleep(150);
 
-  // 1) Batch of 3 pages, click Stop during first page request: only page 1 saved, model called once.
+  // 1) Set serial mode, pause with one page in flight and check persistence.
+  assert.equal(await ev("document.getElementById('batchConcurrency').value"), "3");
+  await ev(`(() => {
+    const limit = document.getElementById('batchConcurrency');
+    limit.value = '1';
+    limit.dispatchEvent(new Event('change'));
+  })()`);
   modelState.hangFirstCall = true;
   modelState.callOffset = modelState.gradeCalls;
   modelState.firstCallStarted = false;
@@ -591,7 +598,23 @@ async function runD02BrowserChecks({
     "page 1 restored after real reload on folder C",
   );
   const callsBeforeResume = modelState.gradeCalls;
+  assert.equal(await ev("document.getElementById('batchConcurrency').value"), "1");
+  await ev(`(() => {
+    const limit = document.getElementById('batchConcurrency');
+    limit.value = '2';
+    limit.dispatchEvent(new Event('change'));
+  })()`);
+  let resume;
+  modelState.gradeGate = new Promise((resolve) => { resume = resolve; });
   await ev(`document.getElementById('batch').click()`);
+  try {
+    for (let i = 0; i < 150 && modelState.gradeCalls - callsBeforeResume < 2; i++) await sleep(20);
+    assert.equal(modelState.gradeCalls - callsBeforeResume, 2, "two concurrent requests before either returns");
+    assert.equal(await ev("document.getElementById('batchConcurrency').disabled"), true);
+  } finally {
+    modelState.gradeGate = null;
+    resume();
+  }
   await waitInPage(
     `document.getElementById('notice').textContent === '批阅完成，逐空结果已保存。' && document.getElementById('progress').textContent.includes('已评 3 / 3 页')`,
     "resume completes remaining 2 pages",
@@ -602,7 +625,7 @@ async function runD02BrowserChecks({
     "resume grades only the remaining two pages",
   );
   checks.push(
-    "real browser reload + IndexedDB resume -> grades only remaining 2 pages (model calls delta = 2)",
+    "real reload restores serial limit and one saved page; switching to 2 grades only the two remaining pages concurrently",
   );
 
   // 3) Manual 0 via real UI score input -> no model call, saved, print stays enabled (0 is a valid score).
@@ -1353,6 +1376,11 @@ async function runDecisionsBrowserChecks({
   await setMode("smart", 0.98);
 
   modelState.forceReviewInstructionIds = ["p2"];
+  await ev(`(() => {
+    const limit = document.getElementById('batchConcurrency');
+    limit.value = '1';
+    limit.dispatchEvent(new Event('change'));
+  })()`);
   modelState.hangNextReview = true;
   modelState.reviewGateStarted = false;
   let releaseGate;

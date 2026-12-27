@@ -26,8 +26,29 @@ export async function gradePaper({
   store,
   isResponseClosed = () => false,
   expectedConfigVersion = '',
+  onlyUngraded = false,
+  runLimited,
   runQuestions = gradePaperQuestions,
 } = {}) {
+  const folderKey = String(
+    meta.folderKey || config?.scanner?.folderPath || '__local__',
+  ).trim();
+  const sourceFile = typeof meta.sourceFile === 'string' ? meta.sourceFile : '';
+  if (onlyUngraded) {
+    // Use the record key, not the shortened history label. Recheck under
+    // the write lock after grading to protect edits made during the request.
+    const fileName = sourceFile.trim();
+    if (!fileName || fileName.length > 255) {
+      return { status: 'rejected', reason: 'invalid_source' };
+    }
+    const records = await store.loadGradeRecords(folderKey);
+    if (Object.hasOwn(records, fileName)) {
+      return { status: 'rejected', reason: 'already_graded' };
+    }
+    if (signal?.aborted) return { status: 'rejected', reason: 'aborted' };
+    if (isResponseClosed()) return { status: 'rejected', reason: 'response_closed' };
+  }
+
   const started = performance.now();
   const results = await runQuestions({
     items,
@@ -36,24 +57,19 @@ export async function gradePaper({
     signal,
     expectedConfigVersion,
     onProgress,
+    runLimited,
   });
 
   const totalMs = Math.round(performance.now() - started);
   const paperCode = normalizePaperCode(meta.paperCode);
   const pageSide = normalizePageSide(meta.pageSide);
-  const sourceFile =
-    typeof meta.sourceFile === 'string' ? meta.sourceFile.slice(0, 180) : '';
-  const folderKey = String(
-    meta.folderKey || config?.scanner?.folderPath || '__local__',
-  ).trim();
-
   const bundle = buildPaperResultBundle({
     items,
     results,
     meta: {
       id: meta.id || crypto.randomUUID(),
       time: meta.time || new Date().toISOString(),
-      sourceFile,
+      sourceFile: sourceFile.slice(0, 180),
       paperCode,
       pageSide,
       templateId: meta.templateId || '',
@@ -73,8 +89,8 @@ export async function gradePaper({
   }
 
   const summary = bundle.summary;
-  // A legitimate human review is not an upstream request failure. Preserve
-  // partial first passes, but never replace a committed paper with one.
+  // A pending human review is valid. Batch failures leave the whole page
+  // available for retry. The interactive first pass can keep partial results.
   const failures = bundle.results.filter(
     (r) => r.status === 'error' || r.route === 'error' || r.reviewError || r.carbonError,
   );
@@ -83,7 +99,12 @@ export async function gradePaper({
     reason: 'model_failed',
     failedQuestions: failures.map((r) => r.question || r.id),
   });
-  if (failures.length === bundle.results.length) return rejectFailure();
+  if (
+    failures.length === bundle.results.length ||
+    (onlyUngraded && failures.length > 0)
+  ) {
+    return rejectFailure();
+  }
 
   let persisted = false;
   let persistError = '';
@@ -92,7 +113,7 @@ export async function gradePaper({
       await store.upsertGradeRecord(
         folderKey,
         {
-          fileName: meta.sourceFile,
+          fileName: sourceFile,
           mtimeMs: Number(meta.sourceMtimeMs) || 0,
           ...(meta.pairing ? { pairing: meta.pairing } : {}),
           paperCode,
@@ -102,10 +123,20 @@ export async function gradePaper({
           totalMs,
           questions: summary.questions.map((q) => ({ ...q, manualScore: null })),
         },
-        { protectExisting: failures.length > 0 },
+        onlyUngraded
+          ? { onlyUngraded, signal }
+          : { protectExisting: failures.length > 0 },
       );
       persisted = true;
     } catch (err) {
+      // A batch must never ask the browser to retry an unguarded write.
+      if (onlyUngraded) {
+        if (signal?.aborted) return { status: 'rejected', reason: 'aborted' };
+        return {
+          status: 'rejected',
+          reason: err?.code === 'ALREADY_GRADED' ? 'already_graded' : 'persist_failed',
+        };
+      }
       // Do not let the browser retry an unguarded write on a failed regrade.
       if (failures.length) return rejectFailure();
       persistError = err?.message || '评分记录写入失败';

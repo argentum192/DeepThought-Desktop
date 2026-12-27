@@ -191,6 +191,7 @@ const sharedDeps = {
     queueWorkbench.navigateQueueByOffset(...args),
   openFolderByPath: (...args) => queueWorkbench.openFolderByPath(...args),
   paperView,
+  postBatchPaper: (request) => gradingPipeline.fetchGradePaperStream(request),
   persistScannerAutoNextPatch: (...args) =>
     autoNext.persistScannerAutoNextPatch(...args),
   pickFolderViaDialog: (...args) => queueWorkbench.pickFolderViaDialog(...args),

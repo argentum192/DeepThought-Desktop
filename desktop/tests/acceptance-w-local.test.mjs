@@ -744,6 +744,8 @@ test('[e2e-local] W-local (本机非干净机验证) daily.js 逐空暂停/重�
     await waitFor(() => env1.elements.get('ruleCount').textContent.includes('正面 2 空 · 背面 2 空'), 'rule count rendered');
     await waitFor(() => JSON.parse(localStorageMap.get('daily:settings:' + sel.folder.displayPath) || '{}').back === backRules, 'rules saved to prefs');
 
+    env1.elements.get('batchConcurrency').value = '1';
+    env1.elements.get('batchConcurrency').dispatch('change');
     const dailyCallsBefore = mock.stats.daily;
     env1.elements.get('batch').dispatch('click');
     // Stop while first page request is in flight: current page must still be saved before stopping
@@ -769,6 +771,9 @@ test('[e2e-local] W-local (本机非干净机验证) daily.js 逐空暂停/重�
 
     // Resume batch: must only grade the 3 unfinished pages
     const dailyBeforeResume = mock.stats.daily;
+    assert.equal(env2.elements.get('batchConcurrency').value, '1');
+    env2.elements.get('batchConcurrency').value = '3';
+    env2.elements.get('batchConcurrency').dispatch('change');
     env2.elements.get('batch').dispatch('click');
     await waitFor(() => env2.elements.get('notice').textContent === '批阅完成，逐空结果已保存。', 'resume batch finished');
     assert.equal(mock.stats.daily - dailyBeforeResume, 3, 'resume graded ONLY the 3 unfinished pages (completed page not re-requested)');

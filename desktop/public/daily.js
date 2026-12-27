@@ -13,6 +13,7 @@ import { createWorkspace, needsTeacher } from './daily/workspace.js';
 import { parseRules, verdict, markKind } from './daily-rules.js';
 import { accuracyPreview, maskPreview } from './print-mask.js';
 import { createDailyRequest } from './shared/http.js';
+import { normalizeConcurrency } from './shared/concurrency.js';
 import {
   createDailyRepository,
   buildPageKey,
@@ -256,6 +257,7 @@ export function createDailyController({
           visionStrategy: currentVisionStrategy(),
           conflictPolicy: conflictPolicy(),
           batchSide: $('batchSide').value,
+          batchConcurrency: normalizeConcurrency($('batchConcurrency').value),
           maskOrder: preferredMaskOrder,
           ...(rememberMode ? { scanMode: savedScanMode } : {}),
         },
@@ -306,6 +308,11 @@ export function createDailyController({
       $('visionStrategy').value = normalizeVisionStrategy(prefs.visionStrategy);
     }
     $('decisionThreshold').value = String(dp.threshold);
+    $('batchConcurrency').value = String(
+      normalizeConcurrency(
+        prefs.batchConcurrency ?? configClient.get()?.grading?.concurrency,
+      ),
+    );
     // The template editor shares a global scanner default. A directory with
     // an explicit layout must retain its own page pairing on return.
     savedScanMode =
@@ -346,13 +353,13 @@ export function createDailyController({
   async function modelImage(p, visionStrategy) {
     const response = await fetch(imageUrl(p));
     if (!response.ok) throw new Error((await response.json()).error);
+    const canvas = document.createElement('canvas');
     const bitmap = await createImageBitmap(await response.blob());
     try {
       const scale = Math.min(
         1,
         MAX_PAGE_SIDE / Math.max(bitmap.width, bitmap.height),
       );
-      const canvas = document.createElement('canvas');
       canvas.width = Math.round(bitmap.width * scale);
       canvas.height = Math.round(bitmap.height * scale);
       const ctx = canvas.getContext('2d');
@@ -361,10 +368,14 @@ export function createDailyController({
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      if (visionStrategy) return adaptivePageImage(canvas);
-      return canvas.toDataURL('image/jpeg', 0.92);
     } finally {
       bitmap.close();
+    }
+    try {
+      if (visionStrategy) return await adaptivePageImage(canvas);
+      return canvas.toDataURL('image/jpeg', 0.92);
+    } finally {
+      canvas.width = canvas.height = 0;
     }
   }
   function el(tag, text, cls) {
@@ -792,6 +803,7 @@ export function createDailyController({
     const visionStrategy = plan.daily.visionStrategy;
     const adaptive = Boolean(visionStrategy);
     $('decisionMode').disabled = busy || adaptive;
+    $('batchConcurrency').disabled = busy;
     if ($('visionStrategy')) {
       $('decisionModeLabel').hidden = adaptive;
       $('decisionConflicts').hidden = adaptive;
@@ -988,6 +1000,20 @@ export function createDailyController({
     }
     penCapArmed = false;
     penCapClicked = false;
+    const concurrency = normalizeConcurrency($('batchConcurrency').value);
+    const activePages = new Set();
+    let lastSavedIndex = -1;
+    let failedPage;
+    let draining = false;
+    function showActivePages() {
+      if (stop || draining || !activePages.size) return;
+      const [p] = activePages;
+      notice(
+        activePages.size > 1
+          ? `正在并行批阅 ${activePages.size} 页 · ${p.name} 等`
+          : '正在批阅 ' + p.name + ' · ' + DAILY_SIDE_NAMES[p.side],
+      );
+    }
     try {
       const policy = conflictPolicy();
       const effectiveMode = plan.daily.effectiveMode;
@@ -1010,7 +1036,7 @@ export function createDailyController({
               onProgress: (usage, side, id, count) => {
                 $('usageInfo').textContent = usageText(usage);
                 render();
-                if (side && !stop)
+                if (side && !stop && !draining)
                   notice(
                     '正在跨卷复核 ' +
                       sideName[side] +
@@ -1032,6 +1058,7 @@ export function createDailyController({
       const result = await runDailyGrade({
         crossReview,
         batch,
+        concurrency,
         pages,
         currentIndex: index,
         records,
@@ -1054,11 +1081,29 @@ export function createDailyController({
         confirm: (message) => askConfirm(message),
         onStart: () => {
           $('stop').disabled = !batch;
+          $('usageInfo').textContent = '';
         },
         onPageStart: (p) => {
-          index = pages.indexOf(p);
+          activePages.add(p);
+          showActivePages();
+        },
+        onPageSaved: (p, usage) => {
+          activePages.delete(p);
+          // Show committed results and keep the preview moving in scan order
+          // even when a slower page finishes after a later one.
+          lastSavedIndex = Math.max(lastSavedIndex, pages.indexOf(p));
+          index = lastSavedIndex;
+          $('usageInfo').textContent = usageText(
+            usage,
+            plan.daily.visionStrategy,
+          );
           render();
-          notice('正在批阅 ' + p.name + ' · ' + DAILY_SIDE_NAMES[p.side]);
+          showActivePages();
+        },
+        onFailure: (error, p) => {
+          draining = true;
+          failedPage = p;
+          notice(error.message + '，正在等待已发出的请求保存。', true);
         },
         isStopRequested: () => stop,
       });
@@ -1078,8 +1123,10 @@ export function createDailyController({
         );
       }
     } catch (err) {
+      if (failedPage) index = pages.indexOf(failedPage);
       notice(
-        err.message +
+        (failedPage ? failedPage.name + ' · ' : '') +
+          err.message +
           '（已保存进度保留，未自动更换供应商或判 0 分；可点击「连续批阅未评页」重试失败单元）',
         true,
       );
@@ -1356,6 +1403,12 @@ export function createDailyController({
     render();
     notice(
       '已切换为' + MODE_LABELS[currentMode()] + '模式。' + MODE_SWITCH_NOTE,
+    );
+  });
+  bind('batchConcurrency', 'change', () => {
+    savePrefs();
+    notice(
+      '连批并发数已设为 ' + $('batchConcurrency').value + '，下次连批生效。',
     );
   });
   if ($('visionStrategy'))

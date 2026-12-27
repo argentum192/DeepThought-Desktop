@@ -1,4 +1,5 @@
 import {mountDaily} from "./helpers/mount-daily.mjs";
+import { createDeferred } from './helpers/deferred.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -342,7 +343,7 @@ test('M7 导入参考材料、生成细则、切换自定义模型、调整策�
   assert.equal(audit.blockedExternal.length, 0);
 });
 
-test('M8 逐空首面切换、暂停续批、人工改分、定位与打印预览：当前页保存后停、只评未完成页、缺坐标拒印、向量页数正确', async (t) => {
+test('M8 逐空并发暂停续批、人工改分、定位与打印预览：在途页保存后停、只评未完成页、缺坐标拒印、向量页数正确', async (t) => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'pg-m8-daily-'));
   t.after(() => fs.rm(tmp, { recursive: true, force: true }));
   const dataDir = path.join(tmp, 'data');
@@ -351,10 +352,14 @@ test('M8 逐空首面切换、暂停续批、人工改分、定位与打印预�
   for (const n of ['卷1.png', '卷2.png', '卷3.png', '卷4.png']) await fs.writeFile(path.join(scansDir, n), Buffer.from(PNG_DATA_URL.split(',')[1], 'base64'));
 
   const dailyCount = { n: 0 };
+  const gate = createDeferred();
   const baseFetcher = makeStrictInProcessFetcher({ dailyDelayMs: 45 }).fetcher;
   const fetcher = async (url, init) => {
     const body = String(init?.body || '');
-    if (body.includes('逐空阅卷教师')) dailyCount.n++;
+    if (body.includes('逐空阅卷教师')) {
+      dailyCount.n++;
+      await gate.promise;
+    }
     return baseFetcher(url, init);
   };
   const app = createDesktopServer({ dataDir, fetcher });
@@ -373,7 +378,7 @@ test('M8 逐空首面切换、暂停续批、人工改分、定位与打印预�
   const frontRules = '1(1) | 2 | A\n1(2) | 3 | B';
   const backRules = '1(1) | 2 | C\n1(2) | 3 | D';
 
-  // Session 1: start batch then stop mid-page; current page saved before pause.
+  // Hold two requests in the model, pause, then allow both to commit.
   const env1 = installDailyDomEnvironment({ htmlText, baseUrl: base, idbBacking, localStorageMap, downloads });
   try {
     await mountDaily(dailyUrl + '?m8s=1');
@@ -383,28 +388,38 @@ test('M8 逐空首面切换、暂停续批、人工改分、定位与打印预�
     env1.elements.get('back').value = backRules;
     env1.elements.get('back').dispatch('change');
     await waitForCondition(() => env1.elements.get('ruleCount').textContent.includes('正面 2 空'), 'rules ready');
+    const concurrency = env1.elements.get('batchConcurrency');
+    assert.equal(concurrency.value, '3');
+    concurrency.value = '2';
+    concurrency.dispatch('change');
     const before = dailyCount.n;
     env1.elements.get('batch').dispatch('click');
-    await waitForCondition(() => dailyCount.n > before, 'first model request started');
+    await waitForCondition(() => dailyCount.n - before === 2, 'two model requests in flight');
+    assert.equal(concurrency.disabled, true);
+    assert.match(env1.elements.get('notice').textContent, /并行批阅 2 页/);
     env1.elements.get('stop').dispatch('click');
+    await waitForCondition(() => env1.elements.get('notice').textContent.includes('正在暂停'), 'stop registered');
+    gate.resolve();
     await waitForCondition(() => env1.elements.get('notice').textContent === '已暂停，完成页已保存。', 'paused notice');
-    assert.equal(dailyCount.n - before, 1, 'exactly one page graded before pause');
-    assert.ok(env1.elements.get('progress').textContent.includes('已评 1 / 4 页'));
+    assert.equal(dailyCount.n - before, 2, 'no third request on pause');
+    assert.ok(env1.elements.get('progress').textContent.includes('已评 2 / 4 页'));
   } finally {
+    gate.resolve();
     env1.restore();
     assert.equal(env1.pendingTimerCount(), 0, 'session 1 timers cleaned on dispose');
   }
 
-  // Session 2: reopen restores 1 page from IndexedDB, resume grades only remaining 3.
+  // Reopen and restore the per-folder limit and both completed pages.
   const env2 = installDailyDomEnvironment({ htmlText, baseUrl: base, idbBacking, localStorageMap, downloads });
   try {
     await mountDaily(dailyUrl + '?m8s=2');
     await waitForCondition(() => env2.elements.get('path').value && env2.elements.get('front').value === frontRules, 'session 2 loaded');
-    await waitForCondition(() => env2.elements.get('progress').textContent.includes('已评 1 / 4 页'), '1 page restored');
+    await waitForCondition(() => env2.elements.get('progress').textContent.includes('已评 2 / 4 页'), '2 pages restored');
+    assert.equal(env2.elements.get('batchConcurrency').value, '2');
     const beforeResume = dailyCount.n;
     env2.elements.get('batch').dispatch('click');
     await waitForCondition(() => env2.elements.get('notice').textContent === '批阅完成，逐空结果已保存。', 'resume complete');
-    assert.equal(dailyCount.n - beforeResume, 3, 'resume graded ONLY remaining 3 pages');
+    assert.equal(dailyCount.n - beforeResume, 2, 'resume graded ONLY remaining 2 pages');
 
     // Manual override 0 does not call model and persists across reopen.
     env2.elements.get('pages').value = '0';

@@ -112,6 +112,66 @@ test("用量按上游请求记账，同批快判和整页复核分列，跨卷�
       1e-12,
   );
 });
+test("并行连批慢页不阻塞其他页落盘，统计等待本目录在途回执", { timeout: 10000 }, async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "daily-usage-parallel-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const ledger = createDailyUsage(dir);
+  const run = randomUUID();
+  const otherRun = randomUUID();
+  const modelUrl = MODELS_BASE + "gemini-4-hydrogen:generateContent";
+  function page(folderPath, runId, side, kind, tokens) {
+    const business = createBusinessTracker();
+    const submit = ledger.wrap(
+      { headers: { "x-daily-run": runId, "x-daily-purpose": "batch" } },
+      { scanner: { folderPath }, provider: { active: "google" } },
+      kind,
+      async () => Response.json({ usageMetadata: { totalTokenCount: tokens } }),
+      { side },
+      business,
+    );
+    return { business, submit };
+  }
+  const slow = page("A", run, "front", "decide", 10);
+  const fast = page("A", run, "back", "grade", 20);
+  const other = page("B", otherRun, "front", "grade", 30);
+  await slow.submit(DECISIONS_URL);
+  await Promise.all([fast.submit(modelUrl), other.submit(modelUrl)]);
+  fast.business.resolve(false, "layout_rejected");
+  other.business.resolve(true, "ok");
+
+  let readDone = false;
+  const snapshot = ledger.read("A").then((data) => {
+    readDone = true;
+    return data;
+  });
+  const separate = await ledger.read("B");
+  assert.equal(separate.rows.length, 1);
+  assert.equal(separate.rows[0].run, otherRun);
+  assert.equal(separate.rows[0].total, 30);
+  const onDisk = await createDailyUsage(dir).read("A");
+  assert.equal(onDisk.rows.length, 1);
+  assert.equal(onDisk.rows[0].side, "back");
+  assert.equal(onDisk.rows[0].businessCode, "layout_rejected");
+  assert.equal(readDone, false);
+
+  await slow.submit(modelUrl);
+  slow.business.resolve(true, "ok");
+  const settled = await snapshot;
+  assert.ok(settled.rows.some((r) => r.stage === "decision" && r.businessOk));
+  const { rows, skipped, unsaved } = await ledger.read("A");
+  assert.equal(skipped + unsaved, 0);
+  assert.ok(rows.every((r) => r.run === run && r.purpose === "batch"));
+  const { total } = summarizeUsage(rows);
+  assert.equal(total.calls, 3);
+  assert.equal(total.total, 40);
+  assert.equal(total.businessPassed, 2);
+  assert.equal(total.businessFailed, 1);
+  assert.deepEqual(
+    rows.filter((r) => r.businessOk).map((r) => r.stage).sort(),
+    ["decision", "review"],
+  );
+});
+
 test("兼容供应商不重复计思考，未知模型不推算，缺失保持空值", () => {
   const custom = readTokens({
     usage: {

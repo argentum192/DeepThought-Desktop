@@ -81,7 +81,7 @@ export async function readGradeStream(response, { signal, onEvent = () => {} } =
       return null; // staged until termination check
     }
     if (ev.type === 'error') {
-      return { ok: false, reason: 'error_event', errorMessage: ev.error || '评分服务返回错误事件' };
+      return { ok: false, reason: 'error_event', errorMessage: ev.error || '评分服务返回错误事件', errorCode: ev.code };
     }
     if (PROGRESS_TYPES.has(ev.type)) {
       try {

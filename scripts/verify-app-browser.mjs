@@ -2,6 +2,7 @@
 // Boots real app.js against isolated createDesktopServer with offline fake model fetcher.
 // Verifies: clean boot, navigation between three views, sample load, manual score 0 edit,
 // auto-next setting persistence, folder load & history read, and zero uncaught runtime exceptions.
+// Use --stage=parallel to exercise the multi-page queue against delayed offline responses.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -70,13 +71,169 @@ function fakeModelFetcher() {
   };
 }
 
+function createParallelCheck() {
+  const templateId = "tpl-chemistry-18-4-single";
+  const limit = 2;
+  const pages = new Map();
+  const calls = [];
+  const gate = Promise.withResolvers();
+  let active = 0;
+  let peak = 0;
+
+  async function fetcher(url, init) {
+    assert.ok(String(url).endsWith("/decisions"), "only native fast grading expected");
+    // Every synthetic page has a unique width. Identify it by the PNG crop itself
+    // so assigning an out-of-order response to a different filename fails the test.
+    const image = JSON.parse(init.body).input.find((part) => part.type === "image");
+    const width = Buffer.from(image.data, "base64").readUInt32BE(16);
+    const page = pages.get(width);
+    assert.ok(page, "unexpected synthetic crop width " + width);
+    calls.push(page.name);
+    peak = Math.max(peak, ++active);
+    try {
+      if (page.number > 1) await gate.promise;
+      await sleep(page.number % 2 ? 20 : 150);
+      const choice = "score_" + page.score;
+      const probabilities = Object.fromEntries(
+        Object.keys(PROBS_3).map((id) => [id, id === choice ? 1 : 0]),
+      );
+      return Response.json({
+        answers: { grade: { type: "choice", choice, confidence: 1, probabilities } },
+      });
+    } finally {
+      active--;
+    }
+  }
+
+  async function run({ tmp, app, browser, waitInPage }) {
+    const ev = browser.evalJs;
+    const folder = path.join(tmp, "并行批阅 合成卷");
+    fs.mkdirSync(folder);
+    const scans = await ev(`(async () => {
+      const { computeCropRect } = await import('/paper-image.js');
+      const { templates } = await (await fetch('/api/templates')).json();
+      const tpl = templates.find((t) => t.id === ${JSON.stringify(templateId)});
+      const box = tpl.questions[0].box;
+      return Array.from({ length: 7 }, (_, i) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 480 + i * 20;
+        canvas.height = Math.round(canvas.width / tpl.aspectRatio);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = 'black';
+        ctx.font = 'bold 38px sans-serif';
+        ctx.fillText('18(4)   Page ' + (i + 1), 50, 200);
+        return {
+          number: i + 1, name: '卷' + (i + 1) + '.png', score: 3 - i % 3,
+          width: computeCropRect(canvas.width, canvas.height, box).dw,
+          png: canvas.toDataURL('image/png').split(',')[1]
+        };
+      });
+    })()`);
+    for (const { png, ...page } of scans) {
+      fs.writeFileSync(path.join(folder, page.name), Buffer.from(png, "base64"));
+      pages.set(page.width, page);
+    }
+    const names = scans.map((page) => page.name);
+    const records = () => app.store.loadGradeRecords(folder);
+    const click = async (id) => {
+      const el = `document.getElementById('${id}')`;
+      await waitInPage(`${el}.offsetWidth > 0 && !${el}.disabled`, id + " enabled");
+      await ev(`${el}.click()`);
+    };
+    const start = async (count) => {
+      await click("btnBatchGrade");
+      await waitInPage("document.getElementById('paperBatchDialog').open", "batch dialog");
+      assert.equal(await ev("document.getElementById('paperBatchMeter').max"), count);
+      await click("btnBatchStart");
+    };
+    const finish = async (message, count) => {
+      await waitInPage(
+        `document.getElementById('paperBatchStatus').textContent.includes('${message}')`,
+        message,
+      );
+      assert.equal(await ev("document.getElementById('paperBatchMeter').value"), count);
+      await click("btnBatchClose");
+      await waitInPage("!document.getElementById('paperBatchDialog').open", "dialog closed");
+    };
+
+    await ev(`document.getElementById('emptyFolderPathInput').value = ${JSON.stringify(folder)}`);
+    await ev("document.getElementById('btnEmptyOpenPath').click()");
+    await waitInPage("document.getElementById('appStatusBadge').textContent.includes('0/7')", "scan list");
+    assert.equal(await ev("document.getElementById('activeTemplateSelect').value"), templateId);
+    await click("btnStartGrading");
+    await waitInPage(
+      `document.getElementById('appStatusBadge').textContent.includes('1/7') &&
+        document.getElementById('totalScoreValue').textContent === '3' &&
+        document.querySelector('.qd-score-btn[data-score="0"]')`,
+      "first page AI score",
+    );
+    await ev(`document.querySelector('.qd-score-btn[data-score="0"]').click()`);
+    await waitInPage(
+      async () => (await records())[names[0]]?.questions[0]?.manualScore === 0,
+      "manual zero persisted",
+    );
+
+    await start(6);
+    await waitInPage(() => active >= limit, "two simultaneous page requests");
+    await click("btnBatchPause");
+    gate.resolve();
+    await finish("已暂停", 2);
+    assert.equal(active, 0);
+    assert.equal(await ev("document.getElementById('totalScoreValue').textContent"), "0");
+    assert.deepEqual([...calls].sort(), names.slice(0, 3));
+    const paused = await records();
+    assert.deepEqual(Object.keys(paused).sort(), names.slice(0, 3));
+    assert.equal(paused[names[0]].questions[0].manualScore, 0);
+
+    // Discard all browser memory. Only committed records may suppress new calls.
+    await browser.reload();
+    await waitInPage(
+      `document.getElementById('appStatusBadge').textContent.includes('3/7') &&
+        document.getElementById('previewCanvas').offsetHeight > 0`,
+      "reloaded queue",
+    );
+    await start(4);
+    await finish("批阅完成", 4);
+    await waitInPage("document.getElementById('appStatusBadge').textContent.includes('7/7')", "all pages graded");
+    const saved = await records();
+    assert.equal(peak, limit);
+    assert.deepEqual(calls.slice(3).sort(), names.slice(3));
+    assert.deepEqual(Object.keys(saved).sort(), names);
+    assert.deepEqual((await app.store.loadHistory()).map((h) => h.sourceFile).sort(), names);
+    for (const { name, number, score } of scans) {
+      const record = saved[name];
+      assert.equal(record.templateId, templateId);
+      assert.equal(record.pageSide, "front");
+      assert.equal(record.pairing?.single, true);
+      assert.equal(record.questions.length, 1);
+      assert.equal(record.questions[0].score, score, name);
+      assert.equal(record.questions[0].manualScore, number === 1 ? 0 : null, name);
+    }
+    return { peak, calls, savedAtPause: Object.keys(paused).length, resumed: calls.length - 3 };
+  }
+
+  return {
+    fetcher,
+    run,
+    release: gate.resolve,
+    config: {
+      activeTemplateId: templateId,
+      scanner: { firstSide: "single", autoWatch: false, autoNextPauseOnUnresolved: false },
+      grading: { concurrency: limit, pointComparisonEnabled: false },
+    },
+  };
+}
+
 async function main() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "pg-app-browser-smoke-"));
   const profileDir = path.join(tmp, "Profile");
   const dataDir = path.join(tmp, "data");
   fs.mkdirSync(profileDir, { recursive: true });
 
-  const app = createDesktopServer({ dataDir, fetcher: fakeModelFetcher() });
+  const parallel = process.argv.includes("--stage=parallel") ? createParallelCheck() : null;
+  const app = createDesktopServer({ dataDir, fetcher: parallel?.fetcher ?? fakeModelFetcher() });
   const addr = await app.listen(0, "127.0.0.1");
   const origin = `http://127.0.0.1:${addr.port}`;
   let browser = null;
@@ -87,6 +244,7 @@ async function main() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         provider: { googleApiKey: "SYNTHETIC_APP_SMOKE_KEY" },
+        ...parallel?.config,
       }),
     });
 
@@ -107,11 +265,16 @@ async function main() {
     const waitInPage = async (expr, label, timeoutMs = 12000) => {
       const start = Date.now();
       while (Date.now() - start < timeoutMs) {
-        const ok = await ev(
+        const ok = typeof expr === "function" ? await expr() : await ev(
           `(() => { try { return Boolean(${expr}); } catch { return false; } })()`,
         );
         if (ok) return true;
         await sleep(50);
+      }
+      if (parallel) {
+        const state = await ev(`['appStatusBadge', 'gradeProgressPill', 'paperBatchStatus']
+          .map(id => document.getElementById(id)?.textContent).join(' / ')`);
+        throw new Error("Timed out waiting for " + label + " (" + state + ") " + uncaught.join(" "));
       }
       throw new Error("Timed out waiting for: " + label);
     };
@@ -120,6 +283,12 @@ async function main() {
       `document.getElementById('appStatusBadge').textContent.includes('模型已就绪')`,
       "app booted and badge ready",
     );
+    if (parallel) {
+      const result = await parallel.run({ tmp, app, browser, waitInPage });
+      assert.deepEqual(uncaught, []);
+      console.log("VERIFY_PARALLEL_BROWSER_OK " + JSON.stringify(result));
+      return;
+    }
     const boot = await ev(`(async () => {
       const { appShell } = await import('/app.js');
       return {
@@ -377,6 +546,7 @@ async function main() {
     };
     console.log("VERIFY_APP_BROWSER_OK " + JSON.stringify(result));
   } finally {
+    parallel?.release();
     if (browser) await browser.close().catch(() => {});
     await app.close().catch(() => {});
     for (let i = 0; i < 5; i++) {

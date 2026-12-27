@@ -1,7 +1,7 @@
 # 纸质试卷辅助阅卷台（Windows 原生桌面版）开发与架构文档
 
 **文档更新日期**：2026-12-26（成绩保护、配对检查与导出统计）
-**适用版本**：Desktop `2.3.0`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
+**适用版本**：Desktop `2.4.0`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
 **文档用途**：面向后续开发者与编程代理，记录原生 Windows 运行架构、模块边界、接口契约、构建打包、数据升级与验收状态。
 
 > **验证状态声明**：代码、单元/集成测试、便携包构建与“外部中文空格目录解包 + 空 PATH 用包内运行时离线验证”均在开发机完成；干净 Windows x64 机器上的 M11–M16 手测属于可选强化验收（见 9.2 节），如实记录状态、不以开发机结果冒充干净机结论即可。
@@ -133,7 +133,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 - **入口 `server.mjs`（123 行）**：`createDesktopServer({ dataDir, fetcher, folderPicker, store })` 返回 `{ server, store, listen, close }`（参数、默认值与返回值完全不变）。在入口解析 `PUBLIC_DIR` 传入 `createStaticHandler`，组装 `effectiveFetcher`（未注入 `fetcher` 时用 `createProxyFetch` 读取 store 的 `proxyUrl`）与 8 组路由，统一由 `lib/http/io.mjs` 的 `handleHttpError` 处理未捕获异常。`isMain` 启动顺序：平台守卫 → `ensureDataDirWritable` → `createDesktopServer({ dataDir: DATA_DIR })` → `listen` → `startInstanceControl` → SIGINT/SIGTERM 清理退出。原超长 `handleApi` 已删除。
 - **HTTP 底座与路由组**：`lib/http/io.mjs`（45 MiB 请求上限、JSON body 解析、统一错误出口）、`lib/http/static.mjs`（MIME、防目录穿越静态文件）、`lib/http/router.mjs`（精确 `method + pathname` 匹配优先，前缀只保留 `GET /api/samples/` 与 `DELETE /api/templates/`；每请求最多命中一个处理器）。`lib/http/routes/` 下 8 个注册函数模块：`system.mjs`（health/task-packs/samples/history）、`folder.mjs`（目录与图片）、`records.mjs`（scan index 与成绩记录）、`export.mjs`（汇总与 CSV/XLSX 下载）、`daily.mjs`（逐空接口）、`templates.mjs`（模板 CRUD/layout/rubric）、`settings.mjs`（config 与 provider 测试/模型列表/导入）、`grading.mjs`（正反面分类、整卷 NDJSON、单题评分，唯一 `complete` 发送点）。
-- **整卷用例与结果保护**：`lib/grade-paper.mjs` 编排 `gradePaperQuestions`、A06 `paper-result.mjs` 校验/汇总与独立 `appendHistory`/`upsertGradeRecord` 落盘，纯数据 outcome 返回、不碰 HTTP；断连/中止/稀疏槽不写残卷。`paper-result.mjs` 与 `grading-service.mjs` 未改。
+- **整卷用例与结果保护**：`lib/grade-paper.mjs` 编排 `gradePaperQuestions`、A06 `paper-result.mjs` 校验/汇总与独立 `appendHistory`/`upsertGradeRecord` 落盘，纯数据 outcome 返回、不碰 HTTP；断连/中止/稀疏槽不写残卷。
 - **存储组装与五个领域模块**：`store.mjs` 只做每实例唯一 `fileLocks` 锁表、共享 `readJson`/`writeJson`、5 域组装与旧具名导出兼容重导出；内部读改写只调 unlocked 私有闭包，避免锁内重入。底层在 `lib/store/json-file.mjs`（原子 `.tmp`+`fsync`+重试 `rename`+`.bak` 刷新/恢复、`fsOps`/`retryDelaysMs` 注入、`readJsonSafe`/`writeJsonAtomic`）与 `lib/store/normalize.mjs`（清洗与 `normalizeFolderKey`），五个领域模块为 `config.mjs`、`templates.mjs`、`history.mjs`（保留 500 条上限）、`scan-index.mjs`（保留手动标记保护与 30 桶上限）、`grade-records.mjs`（不限制目录数量，含单条/批量/meta/删除）。不引入跨进程锁。
 - **报表计算与编码**：`score-export.mjs` 仅做 5 个原具名导出重导出转发；`lib/export/report.mjs` 负责配对/列/行/班级统计纯计算，`lib/export/csv.mjs`（UTF-8 BOM、CRLF、引号转义）与 `lib/export/xlsx.mjs`（零依赖双工作表 OOXML）负责编码。`side-classifier.mjs` 未改，仍从 `score-export.mjs` 引用 `normalizePageSide`。
 - **其他服务模块**：`folder-service.mjs`（安全目录校验、自然/时间排序、防目录穿越读图、`pickFolderNative`）、`proxy-fetch.mjs`（零依赖 HTTP CONNECT + TLS 代理与代理解析降级）、`grading-service.mjs`/`layout-detector.mjs`/`rubric-generator.mjs`/`reference-files.mjs`/`daily-grade.mjs`/`task-factory.mjs`/`side-classifier.mjs` 评分及参考文件职责保持原样。纯元数据函数（`normalizePaperCode`、`clampCodeRegion`、`sanitizeLayoutFingerprint` 与指纹常量）在 `public/shared/paper-meta.js` 单一定义，后端从该纯模块导入而不再把像素算法模块拉入后端静态加载图；`paper-analyzer.js` 保留像素识别能力并从 `paper-meta` 重导出旧具名导出（见 D03）。
@@ -166,6 +166,8 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 ### 4.4 高清原图旋转切题与模型评分
 
 - 原图 `createImageBitmap` 直接绘制；0/90/180/270° 无损旋转；题框按归一化坐标原图裁切 PNG（最长边 1600px），整页定位上下文最长边 2000px JPEG（参数未改）。
+- `public/shared/concurrency.js` 提供按需取任务的 `runConcurrent` 和按等待顺序分配名额的 `createTaskLimiter`。并发范围为 1～6，默认 3。模板批量生成细则沿用阅卷台设置，草稿、卷图或题目变化时保护新内容。
+- `public/grading/paper-batch.js` 在整队配对后跳过已有成绩，每页独立裁图、读流。整卷批次设置 `onlyUngraded`，服务端在同一并发设置下为各页自动切题和题目评分共用限额。发起评分前和成绩文件锁内均检查同名记录。任何题请求失败则整页留待续批，待人工核分仍可保存。
 - `gradePaperQuestions` 并发默认 `3`（可调 `1..6`）保持原始结果下标；服务端 `/api/grade/paper` 提交前经 `canCommitPaperResult` 校验取消信号、响应销毁、数组长度与逐槽位题 ID，取消或残卷不写 history、不覆盖成绩、不发成功 `complete`。
 
 ### 4.5 重评替换、保存队列与自动翻页保护
@@ -189,7 +191,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 - **入口 `public/daily.js`**：只保留 DOM 事件绑定、列表/打分面板渲染、原图加载与 `modelImage` 缩放转换、Blob 下载与 iframe 打印预览绑定，以及页面内状态（当前目录、`pages`、当前下标、`busy`/`stop`、`placing`、内存 `records` 与 `positions`）。
 - **存储 `public/daily/repository.js`**：库名 `paper-grader-daily`、版本 `1`、对象仓库 `pages`；主键严格为 `[folder, page.name, page.size, page.mtimeMs, page.side, rulesText.trim()]`，偏好键严格为 `'daily:settings:' + folder`。开始读写时立即快照主键副本（绝不 `await` 后从 DOM 重取）；`saveRecord` 只在事务 `oncomplete` 后 resolve，`onabort` 拒绝；`savePageRecord` 在写库成功后才更新内存 `Map`，失败保留旧内存结果并由 UI 显示错误原因。
-- **批次 `public/daily/batch.js`** 在开始时固定模式、方案、规则、位置和模型配置版本。批量只选未评页，单页重评需确认覆盖人工校正。精细批阅每页发一次 `/api/daily/grade`，失败暂停，先写 IndexedDB 成功再更新内存。暂停在当前页提交后生效，刷新后可按未完成页续批。
+- **批次 `public/daily/batch.js`** 在开始时固定模式、方案、规则、位置和模型配置版本。批量只选未评页，单页重评需确认覆盖人工校正。精细批阅每页发一次 `/api/daily/grade`，失败暂停，先写 IndexedDB 成功再更新内存。连批并发数按目录保存，页面批阅与跨卷复核共用名额。暂停或失败后停止派发，等待在途请求保存，刷新后可按未完成页续批。连批在同一读写事务内保留较早提交的人工分，复核组按最新记录串行合并。
 - **Decisions 规则与视图纯模块**：`public/daily/decision-rules.js` 被浏览器与后端共用（只依赖 `parseRules`），提供 `parseDecisionRules`（保留原 `id/max/answer`/`line`，解析第三栏 `【分档=…】` 并拒绝坏分档，错误带 `statusCode:400`）、阈值校验（`0.50–0.99`，默认 `0.98`，比较用原始数值 `>=`）及 `createDecisionQuestionPlan`（生成 `b001…b150` 题键，`Map` 映射到规则、行号、允许选项与 `scoreByChoice`，支持 `__proto__` 等原始空号）。`public/daily/decision-view.js` 提供纯展示派生（`modeCallHint`、`decisionAvailability`（基于 `GET /api/config` 公开字段）、`blankAuditText`（冲突格式含 `0` 候选）、`transcriptionDisplay`（`未转录`/`无法辨认`）、`scoreSourceLabel`（读各空 `audit`，区分 `scoreEdited` 与 `moved`）、`scoreSubtotalText`/`pairTotalText`、`buildTrialComparison`、`ruleScalePreviewText`）。
 - **原生传输与单页编排**：`lib/daily-decisions.mjs` 解析 PNG/JPEG/WebP Data URL（保留真实 MIME、去前缀），`buildDailyDecisionsRequest` 用单张共享图片（`resolution:'high'`）构造 `DECISIONS_URL` 原生 `choice` 多问题请求（`layout` + `b001…b150`，最多 151 问）；`validateDailyDecisionsResponse` 严格校验自有键集合、`type:'choice'`、选项归属、概率 `[0,1]` 与三项容差（和 `0.02`、top-1 `0.001`、置信度 `0.02`）；`postDailyDecisions` 复用 `postJson`（`MODELS.decision.timeoutMs` 与代理 fetcher），错误统一经 `upstreamStageError` 输出不含密钥/请求体/上游原文的安全消息（`502`/`504`）。`lib/daily-decision-grade.mjs` 的 `gradeDailyDecisionPage` 先参数 400 再配置 409（Google、`googleApiKey` 非空、`isDecisionsModel(decision)`，`smart` 预检 `review` 非 Decisions），快判 1 次后先做 `layout === 'match'` 且置信度过阈值（否则 `422`），极速按阈值直接采用/转人工，智能把 `partial`/`unknown` 与低置信数值空的原 `line` 合并成子集 `rulesText` 调一次 `gradeDailyPage(..., fixedPositions:true, reviewHint)`。`daily-grade.mjs` 的 `gradeDailyPage` 新增可选 `reviewHint`（仅追加到 `systemPrompt`，`userPrompt` 仍为 `JSON.stringify(parseRules(...))` 规则子集，旧调用不传时提示与输出完全不变），`normalizeDailyResult` 额外显式拒绝重复 `id`。合并严格按 `-1`→`off_grid`→`conflict`→`reviewed` 顺序；返回 `{ blanks, summary }`，每空 `x/y` 为 `null`（位置由前端套用）、带 `audit`（`v,mode,threshold,decisionModel,choice,candidateScore,confidence,reviewModel,reviewScore,route,reasonCode`），后端无状态不写 `history.json`/成绩 JSON。
 - **路由与前端契约**：`lib/http/routes/daily.mjs` 在 `registerDailyRoutes` 单独注册 `POST /api/daily/decide`，旧 `/prepare`、`/grade` 路由与错误状态码不变（旧非法规则/结果仍为 `500`）。`batch.js` 的 `runDailyGrade` 新增可选 `decisionPrefs` 与 `requestDecide`，异步前快照目录、规则、模式、阈值与位置，新模式响应先经 `validatePageBlanksResponse` 校验条数/ID/分数/audit 再 `applyFixedPositions` 后一次 `saveRecord` 事务提交；`output.js` 的 `positionBlanks`/`buildPresetFromBlanks` 只认自有 `[0,1]` 坐标点并保持 `moved` 优先，区分 `pageNeedsScoreReview` 与 `pageNeedsPositionReview`（可重叠），CSV 维持 12 列 BOM 与「未完成」规则。
@@ -218,7 +220,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 | 方法                  | 路径                                     | 用途                                | 关键请求 / 响应                                                                                                                                                                                                                                   |
 | --------------------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.3.0', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
+| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.4.0', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
 | `GET`                 | `/api/task-packs`                        | 内置专用规则包                      | `{ taskPacks: [...] }`（含 `chemistry-18-4`）                                                                                                                                                                                                     |
 | `GET`                 | `/api/samples` 与 `/api/samples/:id`     | 内置合成示例                        | 列表 3 个固定 ID；返回 `image/png` 二进制                                                                                                                                                                                                         |
 | `GET`                 | `/api/folder/files`                      | 列出扫描文件夹图片                  | `?path=&sort=` → `{ configured, missing, displayPath, folderName, totalCount, unsupportedCount, files[] }`；旧非 Windows 残留路径返回 `missing:true, legacyPathInvalid:true`                                                                      |
@@ -238,6 +240,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 | `POST`                | `/api/layout/detect`                     | AI 识别整卷题框                     | `0..1000` `box_2d` 解析不变                                                                                                                                                                                                                       |
 | `POST`                | `/api/rubric/parse-reference`            | 解析参考文件                        | 文件大小与类型限制不变                                                                                                                                                                                                                            |
 | `POST`                | `/api/rubric/generate`                   | 二轮模型生成细则                    | 模型参数与路由不变                                                                                                                                                                                                                                |
+| `GET`                 | `/api/grade/capabilities`                | 整卷连批能力探测                    | 需返回 `onlyUngraded: true` 才可发起连批，避免旧服务忽略成绩保护 |
 | `POST`                | `/api/grade/paper`                       | 整卷并发流式评分                    | `application/x-ndjson`：`question_start`/`question_stage`/`question_done` → 终止时单个 `complete` 或 `error`；取消/缺槽不提交残卷                                                                                                                 |
 | `POST`                | `/api/grade/question`                    | 单题复核                            | 返回 `{ ok, result }`                                                                                                                                                                                                                             |
 | `POST`                | `/api/daily/prepare`、`/api/daily/grade` | 逐空评分表生成与单页精细批阅        | 保留原契约（含自定义供应商、原 `500` 错误状态与旧提示），与整卷队列独立                                                                                                                                                                           |
@@ -346,7 +349,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 
 ### 9.2 M11–M16 干净机验收参考清单（个人项目非发布硬门禁）
 
-本项目由个人独立维护，**2.3.0 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
+本项目由个人独立维护，**2.4.0 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
 
 | 编号 | 干净机验收重点                                                                                                                                                       | 当前状态                                                                                                                                      |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -364,7 +367,8 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 - A/B（前端成绩保护与状态控制器收口）、W（Windows 原生迁移）、C01–C06（后端 HTTP 8 组路由、整卷用例、存储 5 域共用锁表、报表与 CSV/XLSX 编码拆分）及 D01–D04（逐空存储/批次/输出拆分、兼容元数据隔离、入口组装收口、模块边界测试与文档同步）均已完成代码与自动化测试。
 - D 批新增测试：`daily-repository.test.mjs`、`daily-batch.test.mjs`、`daily-output.test.mjs`、`paper-meta.test.mjs` 与 `module-boundaries.test.mjs`（覆盖相对 import/re-export 可解析、静态依赖图无环、`shared/` 无 DOM/Node 依赖、业务模块不反向 import `app.js`/`server.mjs`、纯模块 Node 直导入、旧具名导出与移除符号检查、四个入口行数与组装职责；覆盖范围说明见文件头注释——字面量动态导入包含在正则提取内，非字面量动态拼接不在覆盖内）。同时 `scripts/verify-desktop-package.mjs` 已改为递归导入全部嵌套 `desktop/lib/**/*.mjs` 模块做包内可导入性验证。
 - 真实 Chrome（非假仓库）验证脚本（开发机可选运行，不代替干净机 M11–M16）：
-  - `node scripts/verify-daily-browser.mjs --stage=d02`：同一临时 Chrome Profile 与同一回环来源地址，用原生 IndexedDB + `Page.reload` 验证库 v1/主键、旧键恢复、换面/规则/目录隔离，以及 3 页批第 1 页暂停只存 1 页、真刷新续批 2 页、改 0、点击落笔、导入固定位置与坏坐标保护、待核拒印、3 页纯矢量 PDF 正背独立偏移与 CSV。
+  - `node scripts/verify-app-browser.mjs --stage=parallel` 用 7 页单面合成试卷验证并行批阅、人工零分、暂停及刷新后仅补批未评页。双面配对和按面选择模板见 `desktop/tests/paper-batch.test.mjs`。
+  - `node scripts/verify-daily-browser.mjs --stage=d02`：同一临时 Chrome Profile 与同一回环来源地址，用原生 IndexedDB + `Page.reload` 验证库 v1/主键、旧键恢复、换面/规则/目录隔离，以及 3 页串行批第 1 页暂停只存 1 页、真刷新后并发续批 2 页、改 0、点击落笔、导入固定位置与坏坐标保护、待核拒印、3 页纯矢量 PDF 正背独立偏移与 CSV。
   - `node scripts/verify-app-browser.mjs`：真实加载重构后的 `app.js`，验证干净启动、三视图切换、自动切页设置持久化、样例模型评分、目录打开/队列筛选/快捷键、模板保存、策略保存与导出对话框开关，并断言全程 0 未捕获运行时异常。
 - 每批结束仍须执行 `build-desktop-win.ps1` 重建发布包并重跑 W07 与 `portable-package.test.mjs`（本批批末已执行）。W02 明确移除的符号与健康字段不得重新引入；M11–M16 干净机真机手测仍是唯一未完成的发布门槛。
 
@@ -399,7 +403,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 - 单模型批次中遗留的 `isQueued` 跨卷空保持 `score:null` 与 `pendingReview` 原状态、不计入完成页，前端展示「切回原配置继续」（切回 Google 原生并沿用智能续跑）与「转人工」（本地事务移出队列、分数仍为 `null` 待教师定分），绝不把原裁片发给新供应商。
 - 阅卷台 `gradeSingleQuestion` 按 `plan.paper.strategy` 分流：单模型仅调用一次 `primary` 并用 `policy.singleModelOutcome` 判定；多生成式模型用互不相同的 primary/review/carbon 提供器，无独立碳审模型时分歧直接 `human`；`native-routing` 保留原策略并在碳审/复核模型与上游相同时拒绝冒充独立终审。前端结果卡用 `executionStrategy === 'single-model'` 渲染「单模型判分 / 待教师确认」、禁用对照按钮并显示「主评试判」。
 - 批次配置锁定：`runDailyGrade` 快照单次批次的 `configVersion` 放入每页请求的 `expectedConfigVersion`，后端 `checkConfigVersion` 不一致即抛 `409 code='CONFIG_CHANGED'` 暂停；`run-session.js` 支持注入 `getExpectedConfigVersion`（`app/grading-pipeline.js` 注入实时 `state.config.configVersion`）。失败不自动换模型、不判 0，已完成页已写入 IndexedDB，重新点「连续批阅未评页」即可续批重试。
-- 用量：`daily-usage.mjs` 用 `createBusinessTracker()` 在路由完成业务校验后结算结果（`finally` 中不 `return` 以免吞异常、也不阻塞响应以免死锁；`usage.read()` 统一 `await writes` 后读取 JSONL）。行仍标 `version:1`（旧文件可读），新增 `provider`、`model`（优先取实际发出请求体的 model）、`businessOk`（`true`/`false`/`null`）与 `businessCode`；`public/daily/usage.js` 分组键含供应商，单列业务通过与失败数，未计价模型费用显示「未计价」（`estimateUsd` 对非 Google 模型恒为 `null`）。
+- 用量：`daily-usage.mjs` 用 `createBusinessTracker()` 在路由完成业务校验后结算结果（`finally` 中不 `return` 以免吞异常、也不阻塞响应以免死锁；各请求独立等待业务结果并串行追加日志，`usage.read()` 等待同目录已登记的回执后读取 JSONL）。行仍标 `version:1`（旧文件可读），新增 `provider`、`model`（优先取实际发出请求体的 model）、`businessOk`（`true`/`false`/`null`）与 `businessCode`；`public/daily/usage.js` 分组键含供应商，单列业务通过与失败数，未计价模型费用显示「未计价」（`estimateUsd` 对非 Google 模型恒为 `null`）。
 
 ### 10.4 测试与验收
 

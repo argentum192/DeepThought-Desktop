@@ -2,8 +2,18 @@ import { detectPaperQuestions } from '../../layout-detector.mjs';
 import { generateQuestionRubric } from '../../rubric-generator.mjs';
 import { parseReferenceFile } from '../../reference-files.mjs';
 import { readJsonBody, sendJson } from '../io.mjs';
+import { computeExecutionConfigVersion } from '../../../public/shared/execution-plan.js';
 
-export function registerTemplatesRoutes(router, { store, effectiveFetcher }) {
+function checkVersion(body, config) {
+  if (body.expectedConfigVersion &&
+      body.expectedConfigVersion !== computeExecutionConfigVersion(config.provider)) {
+    throw Object.assign(new Error('模型配置已变更，已停止发送。请核对配置后重试。'), {
+      statusCode: 409, code: 'CONFIG_CHANGED',
+    });
+  }
+}
+
+export function registerTemplatesRoutes(router, { store, effectiveFetcher, getBatchLimiter }) {
   router.on('GET', '/api/templates', async (req, res) => {
     const templates = await store.loadTemplates();
     return sendJson(res, 200, { templates });
@@ -25,17 +35,35 @@ export function registerTemplatesRoutes(router, { store, effectiveFetcher }) {
   router.on('POST', '/api/layout/detect', async (req, res) => {
     const body = await readJsonBody(req);
     const config = await store.loadConfig();
+    checkVersion(body, config);
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();
     });
-    const detected = await detectPaperQuestions({
-      image: body.image,
-      providerConfig: config.provider,
-      hintQuestions: Array.isArray(body.hintQuestions) ? body.hintQuestions : [],
-      fetcher: effectiveFetcher,
-      signal: controller.signal,
-    });
+    const detect = async () => {
+      if (body.onlyUngraded === true) {
+        const fileName = typeof body.sourceFile === 'string' ? body.sourceFile.trim() : '';
+        if (!fileName || fileName.length > 255) {
+          throw Object.assign(new Error('批量切题需要有效的试卷文件名。'), { statusCode: 400 });
+        }
+        const records = await store.loadGradeRecords(body.folderKey || config.scanner?.folderPath || '__local__');
+        if (Object.hasOwn(records, fileName)) {
+          throw Object.assign(new Error('本页已有成绩，已跳过切题。'), {
+            code: 'ALREADY_GRADED', statusCode: 409,
+          });
+        }
+      }
+      controller.signal.throwIfAborted();
+      return detectPaperQuestions({
+        image: body.image,
+        providerConfig: config.provider,
+        hintQuestions: Array.isArray(body.hintQuestions) ? body.hintQuestions : [],
+        fetcher: effectiveFetcher,
+        signal: controller.signal,
+      });
+    };
+    const runLimited = body.onlyUngraded === true && getBatchLimiter?.(config.grading?.concurrency);
+    const detected = await (runLimited ? runLimited(detect) : detect());
     return sendJson(res, 200, { ok: true, ...detected });
   });
 
@@ -69,6 +97,7 @@ export function registerTemplatesRoutes(router, { store, effectiveFetcher }) {
   router.on('POST', '/api/rubric/generate', async (req, res) => {
     const body = await readJsonBody(req);
     const config = await store.loadConfig();
+    checkVersion(body, config);
     const controller = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) controller.abort();

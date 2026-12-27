@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { createTemplatesController } from '../public/templates/controller.js';
 import { createRubricOptionsStore } from '../public/templates/references.js';
 import { createTemplatesView } from '../public/templates/view.js';
@@ -278,4 +279,107 @@ test('B06.3 saveTemplate preserves __auto_match__, batch partial confirm branch,
   await rig.els.btnTplSave.click();
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(rig.postCalls.length, afterClicks, 'after dispose click does not save');
+});
+
+function makeBatchRig(count, concurrency) {
+  const questions = Array.from({ length: count }, (_, i) => ({
+    id: `q${i + 1}`, question: String(i + 1), maxScore: 2, rubric: '',
+    box: { x: (i + 1) / 10, y: 0.1, w: 0.1, h: 0.1 },
+  }));
+  const gates = questions.map(() => deferred());
+  const rig = makeRig({
+    templates: [{ id: 'tplA', name: '模板 A', questions }],
+    postJsonImpl: (_, body) => gates[Number(body.question) - 1].promise,
+  });
+  rig.model.config.grading = { concurrency };
+  rig.model.config.configVersion = 'version-A';
+  rig.controller.select('tplA');
+  const finish = (n) => gates[n - 1].resolve({ rubric: `细则 ${n}`, modelId: 'test' });
+  return { ...rig, gates, finish, sent: () => rig.postCalls.map((c) => c.body.question) };
+}
+
+test('batch rubrics refill free slots, keep progress monotonic and report errors in question order', async () => {
+  const r = makeBatchRig(5, 2);
+  r.controller.setRubricRequirements('批次要求');
+  const run = r.controller.generateBatchRubrics();
+  await nextTurn();
+  assert.deepEqual(r.sent(), ['1', '2']);
+  assert.equal(r.els.btnGenSingleRubric.disabled, true);
+  r.model.config.grading.concurrency = 6;
+  r.controller.setRubricRequirements('下一批要求');
+  r.gates[1].reject(new Error('失败 2'));
+  await nextTurn();
+  assert.deepEqual(r.sent(), ['1', '2', '3']);
+  assert.match(r.els.btnTplAiRubrics.textContent, /1\/5/);
+  r.finish(3);
+  await nextTurn();
+  assert.equal(r.tplEditor.questions[2].rubric, '细则 3');
+  assert.deepEqual(r.sent(), ['1', '2', '3', '4']);
+  r.finish(4);
+  await nextTurn();
+  assert.deepEqual(r.sent(), ['1', '2', '3', '4', '5']);
+  r.finish(5);
+  await nextTurn();
+  assert.equal(r.els.btnTplAiRubrics.disabled, true);
+  assert.match(r.els.btnTplAiRubrics.textContent, /4\/5/);
+  r.gates[0].reject(new Error('失败 1'));
+  const result = await run;
+  assert.deepEqual(result.errors, ['第 1 题：失败 1', '第 2 题：失败 2']);
+  assert.equal(result.okCount, 3);
+  assert.equal(result.ok, false);
+  assert.deepEqual(r.tplEditor.questions.map((q) => q.rubric), ['', '', '细则 3', '细则 4', '细则 5']);
+  assert.ok(r.postCalls.every(({ body }) => body.expectedConfigVersion === 'version-A' && body.requirements === '批次要求'));
+  assert.equal(r.els.btnGenSingleRubric.disabled, false);
+  assert.equal(r.els.btnTplAiRubrics.disabled, false);
+  assert.equal(r.alerts.length, 1);
+});
+
+test('batch rubrics respect serial, default and capped concurrency and preserve manual changes', async () => {
+  for (const [setting, expected] of [[1, 1], [undefined, 3], [99, 6]]) {
+    const r = makeBatchRig(7, setting);
+    const run = r.controller.generateBatchRubrics();
+    await nextTurn();
+    assert.equal(r.postCalls.length, expected);
+    r.els.qRubricInput.value = '人工改写';
+    r.controller.syncInspector();
+    r.tplEditor.questions[6].rubric = '手动补全';
+    for (let i = 1; i <= 7; i++) r.finish(i);
+    const result = await run;
+    assert.equal(result.okCount, 5);
+    assert.equal(result.errors.length, 2);
+    assert.deepEqual(r.sent(), ['1', '2', '3', '4', '5', '6']);
+    assert.equal(r.els.qRubricInput.value, '人工改写');
+    assert.equal(r.tplEditor.questions[0].rubric, '人工改写');
+    assert.equal(r.tplEditor.questions[6].rubric, '手动补全');
+  }
+});
+
+test('batch rubrics stop dispatch on a changed draft, scan or model and wait for in-flight responses', async () => {
+  for (const change of ['draft', 'scan', 'localConfig', 'serverConfig']) {
+    const r = makeBatchRig(4, 2);
+    const run = r.controller.generateBatchRubrics();
+    await nextTurn();
+    if (change === 'draft') r.controller.select('tplA'); // Reopening the same ID makes a new draft.
+    if (change === 'scan') r.controller.useCurrentPaperForTemplate();
+    if (change === 'localConfig') r.model.config.configVersion = 'version-B';
+    if (change === 'serverConfig') {
+      r.gates[1].reject(Object.assign(new Error('配置已变更'), { data: { code: 'CONFIG_CHANGED' } }));
+    } else {
+      r.finish(2);
+    }
+    await nextTurn();
+    assert.equal(r.els.btnTplAiRubrics.disabled, true);
+    assert.deepEqual(r.sent(), ['1', '2']);
+    r.finish(1);
+    const result = await run;
+    assert.deepEqual(r.sent(), ['1', '2']);
+    assert.equal(result.ok, false);
+    assert.equal(result.staleView, change === 'draft');
+    if (change !== 'draft') assert.match(result.errors.at(-1), /剩余 2 题未发送/);
+    if (change === 'draft' || change === 'scan') {
+      assert.ok(r.tplEditor.questions.every((q) => q.rubric === ''));
+    } else {
+      assert.equal(r.tplEditor.questions[0].rubric, '细则 1');
+    }
+  }
 });

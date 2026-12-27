@@ -810,6 +810,7 @@ test('runDailyGrade single-model: smart preference runs detail route only, keeps
   await assert.rejects(
     runDailyGrade({
       batch: true,
+      concurrency: 1,
       pages,
       records,
       folderKey: 'F',

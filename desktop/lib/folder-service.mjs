@@ -5,6 +5,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { runConcurrent } from '../public/shared/concurrency.js';
 import { isWindowsAbsolutePath, normalizeLocalPath } from './paths.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -94,7 +95,7 @@ export async function listScannedFolder(rawPath, { sortOrder = 'name-asc' } = {}
     throw badRequest(`无法读取文件夹内容：${err.message}`);
   }
 
-  const files = [];
+  const candidates = [];
   let unsupportedCount = 0;
 
   for (const entry of entries) {
@@ -111,24 +112,31 @@ export async function listScannedFolder(rawPath, { sortOrder = 'name-asc' } = {}
     }
     const mimeType = SUPPORTED_IMAGE_MIME[ext];
     if (!mimeType) continue;
+    candidates.push({ name, mimeType });
+  }
 
+  // Preserve readdir order for natural-sort ties such as 1.jpg and 01.jpg.
+  // An out-of-order stat must never change front/back pairing.
+  const metadata = new Array(candidates.length);
+  await runConcurrent(candidates, 6, async ({ name, mimeType }, index) => {
     let st;
     try {
       st = await stat(path.join(folderPath, name));
     } catch {
-      continue;
+      return;
     }
-    if (!st.isFile() || st.size <= 0) continue;
+    if (!st.isFile() || st.size <= 0) return;
 
-    files.push({
+    metadata[index] = {
       name,
       size: st.size,
       mtimeMs: Math.round(st.mtimeMs),
       mimeType,
       url: `/api/folder/image?name=${encodeURIComponent(name)}`,
-    });
-  }
+    };
+  });
 
+  const files = metadata.filter(Boolean);
   files.sort((a, b) => {
     if (order === 'name-desc') return naturalNameCompare(b.name, a.name);
     if (order === 'mtime-asc') {

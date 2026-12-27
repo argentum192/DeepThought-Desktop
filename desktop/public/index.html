@@ -423,6 +423,13 @@
               </label>
             </details>
             <button
+              id="btnBatchGrade"
+              type="button"
+              class="btn primary btn-xs queue-export-btn"
+            >
+              并行批阅未评页
+            </button>
+            <button
               id="btnOpenExportQueue"
               type="button"
               class="btn secondary btn-xs queue-export-btn"
@@ -621,7 +628,7 @@
           >套印
         </button>
         <button id="batch" class="primary">连续批阅未评页</button>
-        <button id="stop" disabled>本页完成后暂停</button>
+        <button id="stop" disabled title="停止派发新任务，等待已发出的请求保存">暂停连批</button>
       </section>
       <div class="run-strip row">
         <progress id="meter" max="1" value="0" aria-label="批阅进度"></progress>
@@ -1106,8 +1113,21 @@
                       step="0.01"
                       value="0.98"
                   /></label>
+                  <label>连批并发数
+                    <select id="batchConcurrency" aria-describedby="batchConcurrencyHint">
+                      <option value="1">1（串行）</option>
+                      <option value="2">2</option>
+                      <option value="3" selected>3</option>
+                      <option value="4">4</option>
+                      <option value="5">5</option>
+                      <option value="6">6</option>
+                    </select>
+                  </label>
                   <span id="modeSwitchNote">仅影响后续批阅，已评页保留</span>
                 </div>
+                <p id="batchConcurrencyHint" class="mode-option-reason">
+                  每页批阅或每组跨卷复核各占一个名额。遇到请求限流时可调低，设置随扫描目录保存。
+                </p>
                 <p id="modeHint"></p>
                 <p id="visionStrategyHint" hidden></p>
                 <p id="thresholdReason" class="mode-option-reason" hidden></p>
@@ -1424,7 +1444,7 @@
               </select>
             </label>
             <label>
-              并发批改题数
+              并发题数（含批量生成细则）
               <input
                 id="cfgConcurrency"
                 type="number"
@@ -1558,6 +1578,20 @@
       </div>
     </main>
 
+    <dialog id="paperBatchDialog" aria-labelledby="paperBatchTitle">
+      <h2 id="paperBatchTitle">并行批阅未评页</h2>
+      <p id="paperBatchPlan"></p>
+      <progress id="paperBatchMeter" value="0" max="1" aria-label="本批保存进度"></progress>
+      <p id="paperBatchStatus" role="status"></p>
+      <p class="hint">
+        只处理本次队列中没有成绩的页面。模型服务可能收费。暂停后，已提交评分的页面会继续批完并保存。
+      </p>
+      <div class="paper-batch-actions">
+        <button id="btnBatchClose" class="btn secondary">关闭</button>
+        <button id="btnBatchStart" class="btn primary">开始批阅</button>
+        <button id="btnBatchPause" class="btn secondary" hidden>暂停批阅</button>
+      </div>
+    </dialog>
     <dialog id="usageDialog" class="daily-ui" aria-labelledby="usageTitle">
       <form method="dialog" class="row">
         <h2 id="usageTitle">逐空批阅 · 模型消耗</h2>

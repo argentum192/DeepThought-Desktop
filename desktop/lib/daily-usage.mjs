@@ -114,11 +114,44 @@ export function createBusinessTracker({ timeoutMs = 180000 } = {}) {
 
 export function createDailyUsage(root) {
   let writes = Promise.resolve();
+  const pending = new Map();
   const unsaved = new Map();
 
-  async function read(folder) {
+  async function saveReceipt(file, row, businessRef, tracked) {
+    // A smart page may still be waiting for its second model call. Only the
+    // actual file appends share a queue, never another page's validation.
+    const outcome = tracked ? await businessRef.promise : businessRef;
+    const httpOk = row.status >= 200 && row.status < 300;
+    const fallbackCode = tracked ? 'unknown' : 'untracked_http_ok';
+    row.businessOk =
+      typeof outcome?.ok === 'boolean'
+        ? outcome.ok
+        : tracked || httpOk
+          ? null
+          : false;
+    row.businessCode =
+      typeof outcome?.code === 'string'
+        ? outcome.code.replace(/[^a-z0-9_-]/gi, '').slice(0, 40)
+        : httpOk
+          ? fallbackCode
+          : 'http_error';
+    const append = async () => {
+      await mkdir(path.dirname(file), { recursive: true });
+      await appendFile(file, JSON.stringify(row) + '\n', 'utf8');
+    };
+    // A failed append is counted for its own receipt and cannot poison the queue.
+    writes = writes.then(append, append);
     await writes;
+  }
+
+  async function read(folder) {
     const file = filename(root, folder);
+    // Include every receipt already in flight for this folder at read time.
+    const receipts = [];
+    for (const [receipt, target] of pending) {
+      if (target === file) receipts.push(receipt);
+    }
+    await Promise.all(receipts);
     let text = '';
     try {
       text = await readFile(file, 'utf8');
@@ -208,7 +241,6 @@ export function createDailyUsage(root) {
         }
         return response;
       } finally {
-        const httpOk = status >= 200 && status < 300;
         const row = {
           version: 1,
           run,
@@ -237,47 +269,15 @@ export function createDailyUsage(root) {
           configVersion: computeExecutionConfigVersion(provider),
           ...tokens,
         };
-        if (businessRef && typeof businessRef.promise?.then === 'function') {
-          // Business outcome settles AFTER the route validates layout/schema/scales.
-          // Never block the response on disk writes (would deadlock with tracker settlement),
-          // and let read() await the shared `writes` chain before reading the journal.
-          // NOTE: no `return` inside finally (must not swallow upstream errors).
-          writes = writes
-            .then(async () => {
-              const outcome = await businessRef.promise;
-              row.businessOk =
-                outcome && typeof outcome.ok === 'boolean' ? outcome.ok : null;
-              row.businessCode =
-                outcome && typeof outcome.code === 'string'
-                  ? outcome.code.replace(/[^a-z0-9_-]/gi, '').slice(0, 40)
-                  : httpOk
-                    ? 'unknown'
-                    : 'http_error';
-              await mkdir(path.dirname(file), { recursive: true });
-              await appendFile(file, JSON.stringify(row) + '\n', 'utf8');
-            })
-            .catch(() => unsaved.set(file, (unsaved.get(file) || 0) + 1));
-        } else {
-          writes = writes
-            .then(async () => {
-              row.businessOk =
-                businessRef && typeof businessRef.ok === 'boolean'
-                  ? businessRef.ok
-                  : httpOk
-                    ? null
-                    : false;
-              row.businessCode =
-                businessRef && typeof businessRef.code === 'string'
-                  ? businessRef.code.replace(/[^a-z0-9_-]/gi, '').slice(0, 40)
-                  : httpOk
-                    ? 'untracked_http_ok'
-                    : 'http_error';
-              await mkdir(path.dirname(file), { recursive: true });
-              await appendFile(file, JSON.stringify(row) + '\n', 'utf8');
-            })
-            .catch(() => unsaved.set(file, (unsaved.get(file) || 0) + 1));
-          await writes;
-        }
+        const tracked = typeof businessRef?.promise?.then === 'function';
+        const receipt = saveReceipt(file, row, businessRef, tracked).catch(() =>
+          unsaved.set(file, (unsaved.get(file) || 0) + 1),
+        );
+        pending.set(receipt, file);
+        receipt.then(() => pending.delete(receipt));
+        // The route can only settle the tracker after receiving this response.
+        // Do not return from finally: upstream failures still need to propagate.
+        if (!tracked) await receipt;
       }
     };
   }

@@ -133,7 +133,15 @@ export function createDailyRepository({
       });
     },
 
-    async saveRecord(key, value) {
+    async saveRecord(key, value, { onlyIfMissing = false } = {}) {
+      if (onlyIfMissing) {
+        // Another tab may have saved a manual correction after batch selection.
+        // Resolve the conflict in the same read/write transaction as the put.
+        const [saved] = await this.updateRecords([
+          { key, update: (current) => current ?? value },
+        ]);
+        return saved;
+      }
       // Capture primary key synchronously before awaiting DB open so later DOM edits cannot mis-key this write.
       const capturedKey = snapshotKey(key);
       const db = await openDatabase();

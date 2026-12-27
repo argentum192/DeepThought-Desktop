@@ -1,5 +1,6 @@
 import { createBindingCollector, handleShellKeydown } from "../shell.js";
 import { normalizeAutoNextDelaySec } from "../auto-switch.js";
+import { bindPaperBatch } from "./paper-batch-panel.js";
 
 export function createShellGroups(deps) {
   const {
@@ -286,6 +287,10 @@ export function createShellGroups(deps) {
         },
       },
       {
+        name: "batch-grading",
+        bind: () => bindPaperBatch(deps),
+      },
+      {
         name: "keyboard-shortcuts",
         bind: ({ doc }) => {
           const c = createBindingCollector();
@@ -296,7 +301,8 @@ export function createShellGroups(deps) {
               hasPaperCanvas: Boolean(state.paperCanvas),
               queueLength: getActiveQueueFiles().length,
               dialogsOpen: Boolean(
-                $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open,
+                $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open ||
+                $("paperBatchDialog")?.open,
               ),
               activeElementTag: doc.activeElement?.tagName,
               targetTag: e.target?.tagName,

@@ -28,7 +28,7 @@ export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson,
       });
     },
 
-    async upsertGradeRecord(folderKey, rawRecord, { protectExisting = false } = {}) {
+    async upsertGradeRecord(folderKey, rawRecord, { protectExisting = false, onlyUngraded = false, signal } = {}) {
       return withFileLock(gradeRecordsFile, async () => {
         const clean = sanitizeGradeRecord(rawRecord);
         if (!clean) throw Object.assign(new Error('评分记录无效'), { statusCode: 400 });
@@ -36,6 +36,12 @@ export function createGradeRecordsStore({ gradeRecordsFile, readJson, writeJson,
         const all = await readJson(gradeRecordsFile, {});
         const safeAll = all && typeof all === 'object' ? { ...all } : {};
         const bucket = safeAll[key] && typeof safeAll[key] === 'object' ? { ...safeAll[key] } : {};
+        // Concurrent batch requests and manual writes can race after the initial lookup.
+        // An existing name wins even when the scan time or template has changed.
+        if (onlyUngraded && Object.hasOwn(bucket, clean.fileName)) {
+          throw Object.assign(new Error('本页已有成绩'), { code: 'ALREADY_GRADED' });
+        }
+        signal?.throwIfAborted();
         saveInBucket(bucket, clean, protectExisting);
         safeAll[key] = bucket;
         await writeJson(gradeRecordsFile, safeAll);

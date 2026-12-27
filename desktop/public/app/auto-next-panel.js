@@ -145,7 +145,8 @@ export function createAutoNextPanel(deps) {
         folderConfigured: state.folder.configured,
         folderMissing: state.folder.missing,
         dialogsOpen: Boolean(
-          $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open,
+          $("cropPreviewDialog")?.open || $("exportScoreDialog")?.open ||
+          $("paperBatchDialog")?.open,
         ),
         unresolved: totals.unresolved,
         earned: totals.earned,

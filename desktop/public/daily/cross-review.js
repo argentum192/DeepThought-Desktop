@@ -122,8 +122,7 @@ export function applyReview(blanks, id, token, entry, result, reviewModel, recei
   });
 }
 
-// One bounded review worker can overlap Decisions. Keep only references in the
-// queue. Page records themselves are the durable queue; never persist crop images.
+// Page records are the durable queue. Only active groups hold crop images.
 export function createCrossReview({
   pages,
   records,
@@ -136,12 +135,20 @@ export function createCrossReview({
   usage,
   onProgress,
   conflictPolicy = "review",
+  concurrency = 1,
+  runLimited = (task) => task(),
+  onError = () => {},
 }) {
   const groups = new Map();
   const parsed = new Map();
-  let active;
+  const pageOrder = new Map(pages.map((page, i) => [page.name, i]));
+  const active = new Set();
+  let writes = Promise.resolve();
   let failure;
   let cancelled = false;
+  let flushing = false;
+  const stopped = () => cancelled || failure || isStopRequested();
+
   function enqueue(page) {
     const side = page.side;
     for (const b of records.get(page.name) || []) {
@@ -171,17 +178,7 @@ export function createCrossReview({
     }
   }
 
-  async function submit(tasks, items) {
-    const { page, rule } = tasks[0];
-    usage.reviewCalls++;
-    usage.reviewRequested += items.length;
-    onProgress(usage, page.side, rule.id, tasks.length);
-    const res = await requestReview({
-      side: page.side,
-      rule: rule.line,
-      items,
-    });
-    const checked = validatedResults(res, tasks, rule);
+  async function commit(tasks, rule, res, checked) {
     const saved = await repository.updateRecords(
       tasks.map((t, i) => ({
         key: t.key,
@@ -202,19 +199,37 @@ export function createCrossReview({
     onProgress(usage);
   }
 
+  async function submit(tasks, items) {
+    const { page, rule } = tasks[0];
+    usage.reviewCalls++;
+    usage.reviewRequested += items.length;
+    onProgress(usage, page.side, rule.id, tasks.length);
+    const res = await requestReview({
+      side: page.side,
+      rule: rule.line,
+      items,
+    });
+    const checked = validatedResults(res, tasks, rule);
+    // Different questions may update the same page. Serialize the transaction
+    // and map update together, even when another in-flight group has failed.
+    const write = writes.then(() => commit(tasks, rule, res, checked));
+    writes = write.catch(() => {});
+    await write;
+  }
+
   async function review(tasks) {
     let items = [];
     let chars = 0;
     let start = 0;
     for (const t of tasks) {
-      if (cancelled || isStopRequested()) return;
+      if (stopped()) return;
       const image = await loadCrop(t.page, t.crop);
-      if (cancelled || isStopRequested()) return;
+      if (stopped()) return;
       if (image.length > MAX_IMAGE_CHARS)
         throw new Error("单张裁片过大，请检查题框");
       if (chars + image.length > MAX_IMAGE_CHARS) {
         await submit(tasks.slice(start, start + items.length), items);
-        if (cancelled || isStopRequested()) return;
+        if (stopped()) return;
         start += items.length;
         items = [];
         chars = 0;
@@ -225,13 +240,29 @@ export function createCrossReview({
     await submit(tasks.slice(start), items);
   }
 
-  async function drain(flush) {
-    while (!cancelled && !isStopRequested()) {
+  function startReadyGroups() {
+    while (active.size < concurrency && !stopped()) {
       const group = [...groups.values()].find(
-        (g) => g.length >= (flush ? 1 : REVIEW_BATCH_SIZE),
+        (g) => g.length >= (flushing ? 1 : REVIEW_BATCH_SIZE),
       );
       if (!group) break;
-      await review(group.splice(0, REVIEW_BATCH_SIZE));
+      const tasks = group.splice(0, REVIEW_BATCH_SIZE);
+      // Pages finish out of order. Keep each receipt in scanner order.
+      tasks.sort(
+        (a, b) => pageOrder.get(a.page.name) - pageOrder.get(b.page.name),
+      );
+      const job = runLimited(() => review(tasks))
+        .catch((err) => {
+          if (!failure) {
+            failure = err;
+            onError(err);
+          }
+        })
+        .finally(() => {
+          active.delete(job);
+          startReadyGroups();
+        });
+      active.add(job);
     }
   }
   function check() {
@@ -239,18 +270,7 @@ export function createCrossReview({
   }
   function pump() {
     check();
-    if (
-      !active &&
-      [...groups.values()].some((g) => g.length >= REVIEW_BATCH_SIZE)
-    ) {
-      active = drain(false)
-        .catch((e) => {
-          failure = e;
-        })
-        .finally(() => {
-          active = null;
-        });
-    }
+    startReadyGroups();
   }
   for (const page of pages) enqueue(page);
   return {
@@ -259,9 +279,11 @@ export function createCrossReview({
     check,
     async finish(flush) {
       cancelled = !flush;
-      await active;
+      flushing = flush;
+      startReadyGroups();
+      // A finishing worker can start another group while its peers are active.
+      while (active.size) await Promise.all(active);
       check();
-      if (flush) await drain(true);
     },
   };
 }

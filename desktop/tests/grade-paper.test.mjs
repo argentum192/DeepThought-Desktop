@@ -5,12 +5,14 @@ import fs from 'node:fs/promises';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { gradePaper } from '../lib/grade-paper.mjs';
 import { gradeSingleQuestion } from '../lib/grading-service.mjs';
 import { createDesktopServer } from '../server.mjs';
 import { createRouter } from '../lib/http/router.mjs';
 import { registerGradingRoutes } from '../lib/http/routes/grading.mjs';
 import { handleHttpError } from '../lib/http/io.mjs';
+import { createDeferred } from './helpers/deferred.mjs';
 
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -89,6 +91,129 @@ async function postJson(base, route, payload) {
   });
   return { status: res.status, headers: res.headers, text: await res.text() };
 }
+
+async function postBatchPaper(base, payload) {
+  const res = await postJson(base, '/api/grade/paper', {
+    onlyUngraded: true, folderKey: '__local__', items: makeItems(), ...payload,
+  });
+  assert.equal(res.status, 200);
+  return res.text.trim().split('\n').map((line) => JSON.parse(line));
+}
+
+test('并行整卷批阅在模型调用前和写入锁内检查同名记录，保留其他模板、时间戳下的人工零分', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'pg-batch-guard-'));
+  const folderKey = '__local__';
+  const manual = (fileName) => ({
+    fileName, mtimeMs: 200, templateId: 'manual',
+    questions: [{ id: 'q1', maxScore: 3, score: 3, manualScore: 0 }],
+  });
+  let calls = 0;
+  let lateRecord;
+  const app = createDesktopServer({
+    dataDir,
+    fetcher: async () => {
+      calls++;
+      // This save starts after the request's preflight, before its commit.
+      lateRecord ??= app.store.upsertGradeRecord(folderKey, manual('late.jpg'));
+      await lateRecord;
+      return decisionResponse();
+    },
+  });
+  const { port } = await app.listen(0);
+  const base = `http://127.0.0.1:${port}`;
+  t.after(async () => {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const { store } = app;
+  await store.saveConfig(baseConfig());
+  const features = await fetch(base + '/api/grade/capabilities');
+  assert.equal((await features.json()).onlyUngraded, true);
+  const invalid = await postBatchPaper(base, { sourceFile: '  ' });
+  assert.equal(invalid[0].type, 'error');
+  assert.equal(calls, 0);
+
+  // The summary label stops at 180 characters. The grade record key is longer.
+  const name = '长'.repeat(195) + '.jpg';
+  const existing = await store.upsertGradeRecord(folderKey, manual(name));
+  const meta = { sourceMtimeMs: 300, templateId: 'new' };
+  const early = await postBatchPaper(base, { ...meta, sourceFile: name });
+  assert.equal(calls, 0);
+  assert.equal(early.length, 1);
+  assert.equal(early[0].code, 'ALREADY_GRADED');
+  assert.match(early[0].error, /已有成绩/);
+  const late = await postBatchPaper(base, { ...meta, sourceFile: 'late.jpg' });
+  assert.equal(calls, 2);
+  assert.equal(late.at(-1).type, 'error');
+  assert.equal(late.at(-1).code, 'ALREADY_GRADED');
+  assert.equal(late.some((ev) => ev.type === 'complete'), false);
+  assert.deepEqual(await store.loadGradeRecords(folderKey), {
+    [name]: existing, 'late.jpg': await lateRecord,
+  });
+  assert.deepEqual(await store.loadHistory(10), []);
+});
+
+test('并行整卷批阅共享跨页模型并发上限，正常完成的每页只写一次', { timeout: 5000 }, async (t) => {
+  // Synchronize both preflight reads so all four questions compete for two slots.
+  const ready = createDeferred();
+  let readers = 0;
+  const store = fakeStore({
+    async loadGradeRecords() {
+      if (++readers === 2) ready.resolve();
+      await ready.promise;
+      return {};
+    },
+  });
+  let active = 0, peak = 0, calls = 0;
+  const app = createDesktopServer({
+    store,
+    fetcher: async () => {
+      calls++;
+      peak = Math.max(peak, ++active);
+      await nextTurn();
+      active--;
+      return decisionResponse();
+    },
+  });
+  const { port } = await app.listen(0);
+  t.after(() => app.close());
+  const base = `http://127.0.0.1:${port}`;
+  const runs = await Promise.all(['1.jpg', '2.jpg'].map((sourceFile) => postBatchPaper(base, { sourceFile })));
+  assert.equal(peak, 2);
+  assert.equal(calls, 4);
+  for (const events of runs) {
+    assert.equal(events.at(-1).type, 'complete');
+    assert.equal(events.at(-1).persisted, true);
+  }
+  assert.deepEqual(store.calls.records.map(({ record }) => record.fileName).sort(), ['1.jpg', '2.jpg']);
+  assert.equal(store.calls.history.length, 2);
+});
+
+test('并行整卷批阅拒交部分请求失败或保存失败的页面，允许正常待核', async () => {
+  const store = fakeStore({ loadGradeRecords: async () => ({}) });
+  const run = (overrides = {}) => gradePaper({
+    onlyUngraded: true, items: makeItems(), meta: { sourceFile: '1.jpg' }, config: baseConfig(), store,
+    runQuestions: async () => [
+      { id: 'q1', question: '1', maxScore: 3, score: 3, status: 'full' },
+      { id: 'q2', question: '2', maxScore: 3, score: null, status: 'needs_review', ...overrides },
+    ],
+  });
+  for (const failure of [{ status: 'error' }, { route: 'error' }, { reviewError: '503' }, { carbonError: 'timeout' }]) {
+    assert.deepEqual(await run(failure), { status: 'rejected', reason: 'model_failed', failedQuestions: ['2'] });
+  }
+  assert.equal(store.calls.records.length, 0);
+  const save = store.upsertGradeRecord;
+  store.upsertGradeRecord = async () => { throw new Error('EBUSY'); };
+  assert.deepEqual(await run(), { status: 'rejected', reason: 'persist_failed' });
+  assert.equal(store.calls.history.length, 0);
+  store.upsertGradeRecord = save;
+  const ok = await run();
+  assert.equal(ok.status, 'complete');
+  assert.equal(ok.persisted, true);
+  assert.equal(ok.summary.unresolvedCount, 1);
+  assert.equal(store.calls.history.length, 1);
+  assert.equal(store.calls.records[0].record.questions[1].score, null);
+});
 
 test('C03 gradePaper rejects pre-aborted and sparse/mismatched results with 0 persistence calls', async () => {
   const store = fakeStore();

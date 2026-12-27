@@ -22,6 +22,7 @@ import { registerDailyRoutes } from './lib/http/routes/daily.mjs';
 import { registerTemplatesRoutes } from './lib/http/routes/templates.mjs';
 import { registerSettingsRoutes } from './lib/http/routes/settings.mjs';
 import { registerGradingRoutes } from './lib/http/routes/grading.mjs';
+import { createTaskLimiter, normalizeConcurrency } from './public/shared/concurrency.js';
 
 const PUBLIC_DIR = path.join(DESKTOP_DIR, 'public');
 
@@ -39,7 +40,15 @@ export function createDesktopServer({
     });
 
   const router = createRouter();
-  const routeDeps = { store, effectiveFetcher, folderPicker };
+  // Batch layout detection and grading must share the question budget across
+  // HTTP requests. Keep the limiter local to this service instance.
+  const batchLimits = new Map();
+  function getBatchLimiter(value) {
+    const limit = normalizeConcurrency(value);
+    if (!batchLimits.has(limit)) batchLimits.set(limit, createTaskLimiter(limit));
+    return batchLimits.get(limit);
+  }
+  const routeDeps = { store, effectiveFetcher, folderPicker, getBatchLimiter };
   registerSystemRoutes(router, routeDeps);
   registerFolderRoutes(router, routeDeps);
   registerRecordsRoutes(router, routeDeps);

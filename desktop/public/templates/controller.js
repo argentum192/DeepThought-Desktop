@@ -9,6 +9,7 @@ import {
   addRubricReferenceFiles as refAddFiles,
 } from './references.js';
 import { cropQuestionPng, exportFullPaperJpeg, renderPaperToCanvas } from '../paper-image.js';
+import { normalizeConcurrency, runConcurrent } from '../shared/concurrency.js';
 
 export function createTemplatesController({
   model,
@@ -53,12 +54,17 @@ export function createTemplatesController({
   const renderSidebar = () =>
     view.renderSidebar({ templates: model.templates, editingTemplateId: model.editingTemplate?.id || '' });
 
+  // The reference canvas is reused in place when the teacher loads another scan.
+  let canvasRevision = 0;
+
   function drawPlaceholder(aspectRatio = 0.707) {
+    canvasRevision++;
     model.tplPaperCanvas = view.drawBlankPlaceholder(ui.get('tplCanvas'), aspectRatio);
     return model.tplPaperCanvas;
   }
 
   function setReferenceCanvas(srcCanvas) {
+    canvasRevision++;
     const res = view.setReferenceCanvas(ui.get('tplCanvas'), srcCanvas);
     model.tplPaperCanvas = res.canvas;
     if (model.editingTemplate) model.editingTemplate.aspectRatio = res.aspectRatio;
@@ -233,10 +239,9 @@ export function createTemplatesController({
     }
   }
 
-  function buildRubricRequestBody(q, fullPaperImage, paperCanvas, payload) {
-    const cropPaddingRaw = Number(model.config?.scanner?.cropPadding ?? 0.015);
+  function buildRubricRequestBody(q, fullPaperImage, paperCanvas, payload, padding = model.config?.scanner?.cropPadding) {
     const crop = cropImage(paperCanvas, q.box, {
-      padding: Math.max(0.015, cropPaddingRaw),
+      padding: Math.max(0.015, Number(padding ?? 0.015)),
       maxSide: 1600,
     });
     return {
@@ -275,6 +280,7 @@ export function createTemplatesController({
     const paperCanvas = model.tplPaperCanvas;
 
     ui.setDisabled('btnGenSingleRubric', true);
+    ui.setDisabled('btnTplAiRubrics', true);
     ui.setText('btnGenSingleRubric', '生成中…');
     ui.setHidden('qRubricGenStatus', false);
     ui.setText(
@@ -316,6 +322,7 @@ export function createTemplatesController({
       return { ok: false, error: err };
     } finally {
       ui.setDisabled('btnGenSingleRubric', false);
+      ui.setDisabled('btnTplAiRubrics', false);
       ui.setText('btnGenSingleRubric', 'AI 生成本题细则');
     }
   }
@@ -345,49 +352,77 @@ export function createTemplatesController({
       if (!overwriteAll) return { ok: false, reason: 'cancelled' };
     }
 
-    const capturedTemplateId = model.editingTemplate?.id || '';
-    const capturedTargets = targets.map((q) => q);
-    const capturedOpts = refStore.getOptions(capturedTemplateId);
+    const draft = model.editingTemplate;
+    const capturedTargets = targets.map((q) => ({ q, number: q.question, original: JSON.stringify(q) }));
+    const capturedOpts = refStore.getOptions(draft?.id || '');
     const payload = serializeRubricGenPayload(structuredClone(capturedOpts));
     const extraDesc = describeRubricGenExtras(capturedOpts);
+    const configVersion = model.config?.configVersion;
+    const padding = model.config?.scanner?.cropPadding ?? 0.015;
+    const concurrency = Math.min(capturedTargets.length, normalizeConcurrency(model.config?.grading?.concurrency));
+    const revision = canvasRevision;
     const paperCanvas = model.tplPaperCanvas;
     const fullPaperImage = exportJpeg(paperCanvas, { maxSide: 2000, quality: 0.88 });
 
     ui.setDisabled('btnTplAiRubrics', true);
     ui.setDisabled('btnGenSingleRubric', true);
     let okCount = 0;
+    let completed = 0;
     let lastModel = '';
-    const errors = [];
+    let configChanged = false;
+    const errorsByIndex = [];
+    const sameDraft = () => model.editingTemplate === draft;
+    const samePaper = () => canvasRevision === revision && model.tplPaperCanvas === paperCanvas;
+    const shouldStop = () => !sameDraft() || !samePaper() || configChanged ||
+      Boolean(configVersion && model.config?.configVersion !== configVersion);
+    function showProgress() {
+      const count = `${completed}/${capturedTargets.length}`;
+      ui.setText('btnTplAiRubrics', `生成细则 ${count}…`);
+      if (sameDraft()) {
+        hooks.setStatus?.(`正在${extraDesc}批量生成细则，已处理 ${count} 题，最多同时生成 ${concurrency} 题…`, 'busy');
+      }
+    }
 
     try {
-      for (let i = 0; i < capturedTargets.length; i++) {
-        const q = capturedTargets[i];
-        ui.setText('btnTplAiRubrics', `生成细则 ${i + 1}/${capturedTargets.length}…`);
-        hooks.setStatus?.(
-          extraDesc
-            ? `正在${extraDesc}调用二轮复核模型生成第 ${q.question} 题细则 (${i + 1}/${capturedTargets.length})…`
-            : `正在调用二轮复核模型生成第 ${q.question} 题细则 (${i + 1}/${capturedTargets.length})…`,
-          'busy',
-        );
+      showProgress();
+      await runConcurrent(capturedTargets, concurrency, async ({ q, number, original }, i) => {
+        // Check both queued and in-flight jobs. Never replace a teacher's newer edits.
+        function checkTarget() {
+          if (!samePaper()) throw new Error('样例卷图已更换，未写入细则');
+          if (!tplEditor.questions.includes(q) || JSON.stringify(q) !== original) {
+            throw new Error('题目已修改或删除，未写入细则');
+          }
+        }
         try {
-          const body = buildRubricRequestBody(q, fullPaperImage, paperCanvas, payload);
+          checkTarget();
+          const body = buildRubricRequestBody(q, fullPaperImage, paperCanvas, payload, padding);
+          if (configVersion) body.expectedConfigVersion = configVersion;
           const res = await postJson('/api/rubric/generate', body);
+          if (!sameDraft()) return;
+          checkTarget();
           applyRubricResult(q, res);
           okCount++;
           lastModel = res.modelId;
-          if (model.editingTemplate?.id === capturedTemplateId) {
-            tplEditor.render();
-            if (tplEditor.getSelected()?.id === q.id) {
-              view.renderInspector(tplEditor.questions.find((x) => x.id === q.id) || q);
-              ui.setHidden('qRubricGenStatus', false);
-              ui.setText('qRubricGenStatus', `已由二轮复核模型 ${res.modelId} 生成`);
-            }
+          tplEditor.render();
+          if (tplEditor.getSelected() === q) {
+            view.renderInspector(q);
+            ui.setHidden('qRubricGenStatus', false);
+            ui.setText('qRubricGenStatus', `已由二轮复核模型 ${res.modelId} 生成`);
           }
         } catch (err) {
-          errors.push(`第 ${q.question} 题：${err.message}`);
+          if (err?.data?.code === 'CONFIG_CHANGED') configChanged = true;
+          errorsByIndex[i] = `第 ${number} 题：${err.message}`;
+        } finally {
+          completed++;
+          showProgress();
         }
+      }, { shouldStop });
+      const sameTemplate = sameDraft();
+      const errors = errorsByIndex.filter(Boolean);
+      if (sameTemplate && completed < capturedTargets.length) {
+        const reason = samePaper() ? '模型配置已变更' : '样例卷图已更换';
+        errors.push(`${reason}，剩余 ${capturedTargets.length - completed} 题未发送`);
       }
-      const sameTemplate = model.editingTemplate?.id === capturedTemplateId;
       if (sameTemplate && model.editingTemplate) {
         model.editingTemplate.questions = tplEditor.questions;
       }
@@ -398,7 +433,7 @@ export function createTemplatesController({
         hooks.setStatus?.(msg, errors.length ? 'error' : 'ok');
         if (errors.length) alertUser(msg);
       }
-      return { ok: errors.length === 0, okCount, errors, staleView: !sameTemplate };
+      return { ok: sameTemplate && errors.length === 0, okCount, errors, staleView: !sameTemplate };
     } finally {
       ui.setDisabled('btnTplAiRubrics', false);
       ui.setDisabled('btnGenSingleRubric', false);

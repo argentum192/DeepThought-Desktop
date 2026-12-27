@@ -3,10 +3,37 @@ import { gradePaper } from '../../grade-paper.mjs';
 import { classifyPaperSideWithModel } from '../../side-classifier.mjs';
 import { readJsonBody, sendJson } from '../io.mjs';
 
+function paperError(outcome, onlyUngraded) {
+  switch (outcome.reason) {
+    case 'already_graded':
+      return {
+        code: 'ALREADY_GRADED',
+        error: '本页已有成绩，已跳过批阅，原成绩与人工分保留。',
+      };
+    case 'invalid_source':
+      return { error: '批量阅卷需要有效的试卷文件名，本页未提交。' };
+    case 'persist_failed':
+      return { error: '本页成绩写入失败，请检查本地存储后重试。' };
+    case 'model_failed': {
+      const advice = onlyUngraded
+        ? '本页未提交，请检查模型连接后重试本页。'
+        : '本次未提交，原成绩与人工分保留。请检查模型连接或单题重试。';
+      return { error: `第 ${outcome.failedQuestions.join('、')} 题模型请求失败，${advice}` };
+    }
+    default:
+      return { error: '评分结果不完整或题目对应关系异常，已拒绝提交残卷' };
+  }
+}
+
 export function registerGradingRoutes(
   router,
-  { store, effectiveFetcher, gradePaperUseCase = gradePaper },
+  { store, effectiveFetcher, getBatchLimiter, gradePaperUseCase = gradePaper },
 ) {
+  // A running older server can serve newer JS without enforcing the write guard.
+  router.on('GET', '/api/grade/capabilities', (_req, res) =>
+    sendJson(res, 200, { onlyUngraded: true }),
+  );
+
   router.on('POST', '/api/paper/classify-side', async (req, res) => {
     const body = await readJsonBody(req);
     const config = await store.loadConfig();
@@ -60,8 +87,13 @@ export function registerGradingRoutes(
       }
     };
 
+    const onlyUngraded = body.onlyUngraded === true;
     const outcome = await gradePaperUseCase({
       items,
+      onlyUngraded,
+      runLimited: onlyUngraded
+        ? getBatchLimiter?.(config.grading?.concurrency)
+        : undefined,
       meta: {
         sourceFile: body.sourceFile,
         sourceMtimeMs: body.sourceMtimeMs,
@@ -91,12 +123,7 @@ export function registerGradingRoutes(
         !res.writableEnded &&
         !res.destroyed
       ) {
-        writeLine({
-          type: 'error',
-          error: outcome.reason === 'model_failed'
-            ? `第 ${outcome.failedQuestions.join('、')} 题模型请求失败，本次未提交，原成绩与人工分保留。请检查模型连接或单题重试。`
-            : '评分结果不完整或题目对应关系异常，已拒绝提交残卷',
-        });
+        writeLine({ type: 'error', ...paperError(outcome, onlyUngraded) });
       }
       if (!res.writableEnded && !res.destroyed) res.end();
       return;

@@ -88,6 +88,7 @@ test("D02 pause mid-first-page saves only page 1; simulated reopen then batch gr
 
   const runP = runDailyGrade({
     batch: true,
+    concurrency: 1,
     pages,
     currentIndex: 0,
     records,
@@ -157,6 +158,7 @@ test("D02 model failure on page 1 never escalates model or touches page 2; save 
   await assert.rejects(
     runDailyGrade({
       batch: true,
+      concurrency: 1,
       pages,
       currentIndex: 0,
       records: recordsA,

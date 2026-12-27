@@ -31,6 +31,7 @@ import { comparePoints } from '../engine/domain/point-comparison.js';
 import { parseEnv } from '../engine/persistence/env.js';
 import { buildTaskForQuestion } from './task-factory.mjs';
 import { allowsPoints } from '../engine/domain/task-spec.js';
+import { runConcurrent } from '../public/shared/concurrency.js';
 
 /**
  * Parse DECISIONS_API_KEY from an uploaded .env text.
@@ -973,6 +974,7 @@ export async function gradePaperQuestions({
   signal,
   expectedConfigVersion = '',
   onProgress = () => {},
+  runLimited = (task) => task(),
 }) {
   const plan = buildExecutionPlan(config.provider);
   if (!plan.paper?.available) {
@@ -992,18 +994,12 @@ export async function gradePaperQuestions({
       { statusCode: 409, code: 'CONFIG_CHANGED' },
     );
   }
-  const concurrency = Math.max(
-    1,
-    Math.min(6, Number(config.grading?.concurrency) || 3),
-  );
   const results = new Array(items.length);
-  let nextIdx = 0;
-
-  async function worker() {
-    while (nextIdx < items.length) {
+  await runConcurrent(
+    items,
+    config.grading?.concurrency,
+    ({ questionDef, image }, idx) => runLimited(async () => {
       if (signal?.aborted) return;
-      const idx = nextIdx++;
-      const { questionDef, image } = items[idx];
       onProgress({
         type: 'question_start',
         index: idx,
@@ -1049,14 +1045,9 @@ export async function gradePaperQuestions({
         results[idx] = failed;
         onProgress({ type: 'question_done', index: idx, result: failed });
       }
-    }
-  }
-
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    () => worker(),
+    }),
+    { shouldStop: () => signal?.aborted },
   );
-  await Promise.all(workers);
   return results;
 }
 

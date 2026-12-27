@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { Readable, PassThrough } from "node:stream";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { createDeferred } from "./helpers/deferred.mjs";
 import {
   installDailyDomEnvironment,
   collectInputs,
@@ -13,7 +15,7 @@ import { createDailyRepository } from "../public/daily/repository.js";
 import { createDesktopServer } from "../server.mjs";
 import { createDefaultConfig } from "../lib/store/config.mjs";
 import { runDailyGrade } from "../public/daily/batch.js";
-import { pendingCount, applyReview } from "../public/daily/cross-review.js";
+import { pendingCount, applyReview, markPending } from "../public/daily/cross-review.js";
 import { buildReviewLog } from "../public/daily/review-log.js";
 import { mapQuestions } from "../public/daily/crop-settings.js";
 import { buildPageKey } from "../public/daily/repository.js";
@@ -75,15 +77,13 @@ test("同页多题按空号聚合，大图自动拆批，不重复快判或覆�
   };
   await runDailyGrade(options);
   assert.equal(decisions.length, 10);
-  assert.deepEqual(
-    reviews.map((r) => [r.rule.slice(0, 2), r.items.length]),
-    [
-      ["17", 9],
-      ["17", 1],
-      ["18", 9],
-      ["18", 1],
-    ],
-  );
+  assert.equal(reviews.length, 4);
+  for (const id of ["17", "18"]) {
+    assert.deepEqual(
+      reviews.filter((r) => r.rule.startsWith(id)).map((r) => r.items.length),
+      [9, 1],
+    );
+  }
   for (const bs of records.values())
     assert.deepEqual(
       bs.map((b) => b.score),
@@ -433,33 +433,152 @@ test("暂停只保留待复核记录，重开无需重评，题框使用原快�
   assert.equal(pendingCount(options.records), 0);
 });
 
-test("复核异步进行时仍能继续快判，停止后等待在途回填，不发送尾批", async () => {
-  const { options, decisions, records } = setup(15);
-  let release, started;
-  const gate = new Promise((r) => {
-    release = r;
-  });
-  const ready = new Promise((r) => {
-    started = r;
-  });
+async function withPendingGroup() {
+  const fixture = setup(15);
+  const { options, records, pages } = fixture;
+  for (const page of pages.slice(0, 10)) {
+    const blanks = markPending([candidate()], cropPlan);
+    const key = buildPageKey(options.folderKey, page, rule);
+    await options.repository.saveRecord(key, blanks);
+    records.set(page.name, blanks);
+  }
+  return fixture;
+}
+
+test("复核和快判共用并发上限，停止后等待在途回填，不发送新页和尾批", async () => {
+  const { options, decisions, records, reviews } = await withPendingGroup();
+  options.concurrency = 2;
+  const gate = createDeferred();
+  let stop = false;
   const send = options.crossReview.requestReview;
   options.crossReview.requestReview = async (p) => {
-    started();
-    await gate;
-    return send(p);
+    const res = await send(p);
+    await gate.promise;
+    return res;
   };
   const decide = options.requestDecide;
   options.requestDecide = async (p) => {
-    if (decisions.length === 10) await ready;
     const res = await decide(p);
-    if (decisions.length === 11) release();
+    await gate.promise;
     return res;
   };
-  options.isStopRequested = () => decisions.length >= 11;
-  const r = await runDailyGrade(options);
+  options.isStopRequested = () => stop;
+  const running = runDailyGrade(options);
+  await nextTurn();
+  assert.equal(decisions.length, 1);
+  assert.equal(reviews.length, 1);
+  stop = true;
+  gate.resolve();
+  const r = await running;
+  assert.equal(r.status, "paused");
+  assert.equal(r.usage.decisionCalls, 1);
   assert.equal(r.usage.reviewCalls, 1);
   assert.equal(pendingCount(records), 1);
   assert.equal(records.get("p0.png")[0].score, 0);
+});
+
+test("并发为一时复核裁片失败，排队的新页不再读取或调用模型", async () => {
+  const { options, records, reviews, decisions } = await withPendingGroup();
+  options.concurrency = 1;
+  const started = [];
+  options.onPageStart = (p) => started.push(p.name);
+  options.crossReview.loadCrop = async () => {
+    throw new Error("裁片失败");
+  };
+  await assert.rejects(runDailyGrade(options), /裁片失败/);
+  assert.deepEqual(started, []);
+  assert.equal(decisions.length, 0);
+  assert.equal(reviews.length, 0);
+  assert.equal(pendingCount(records), 10);
+});
+
+function threeQuestions() {
+  const fixture = setup(2);
+  const { options, decisions } = fixture;
+  options.concurrency = 2;
+  options.rulesBySide.front = rule + "\n18 | 3 | B\n19 | 3 | C";
+  options.crossReview.plans.front = {
+    boxes: new Map(["17", "18", "19"].map((id) => [id, box])),
+  };
+  options.requestDecide = async (payload) => {
+    decisions.push(payload);
+    return { blanks: [candidate(), candidate("18"), candidate("19")] };
+  };
+  return fixture;
+}
+
+test("乱序快判后同时复核两题，批内按扫描顺序发送，逆序回填同页时串行合并", async () => {
+  const { options, records, reviews, saved } = threeQuestions();
+  const firstPage = createDeferred();
+  const decide = options.requestDecide;
+  options.requestDecide = async (payload) => {
+    if (payload.image === "p0.png") await firstPage.promise;
+    return decide(payload);
+  };
+  const replies = [createDeferred(), createDeferred(), createDeferred()];
+  const send = options.crossReview.requestReview;
+  options.crossReview.requestReview = async (payload) => {
+    const gate = replies[reviews.length];
+    const response = await send(payload);
+    await gate.promise;
+    return response;
+  };
+  const firstWrite = createDeferred();
+  const update = options.repository.updateRecords;
+  let writes = 0;
+  options.repository.updateRecords = async (changes) => {
+    if (++writes === 1) await firstWrite.promise;
+    return update(changes);
+  };
+  const running = runDailyGrade(options);
+  await nextTurn();
+  assert.deepEqual([...records.keys()], ["p1.png"]);
+  firstPage.resolve();
+  await nextTurn();
+  assert.equal(reviews.length, 2);
+  replies[1].resolve();
+  replies[0].resolve();
+  await nextTurn();
+  assert.equal(writes, 1);
+  firstWrite.resolve();
+  replies[2].resolve();
+  const { usage } = await running;
+  assert.equal(usage.reviewCalls, 3);
+  assert.equal(usage.reviewRequested, 6);
+  for (const group of reviews)
+    assert.deepEqual(group.items.map((i) => i.image), ["p0.png", "p1.png"]);
+  for (const [key, blanks] of saved) {
+    const name = JSON.parse(key)[1];
+    assert.deepEqual(blanks, records.get(name));
+    assert.deepEqual(blanks.map((b) => b.score), Array(3).fill(name === "p0.png" ? 0 : 3));
+  }
+});
+
+test("一组失败后等待另一组落盘，未发和失败的组下次只补复核", async () => {
+  const { options, records, reviews, decisions } = threeQuestions();
+  const lastReply = createDeferred();
+  const send = options.crossReview.requestReview;
+  options.crossReview.requestReview = async (payload) => {
+    const response = await send(payload);
+    if (payload.rule.startsWith("17")) throw new Error("复核请求失败");
+    await lastReply.promise;
+    return response;
+  };
+  let finished = false;
+  const failed = assert.rejects(runDailyGrade(options), /复核请求失败/).then(() => {
+    finished = true;
+  });
+  await nextTurn();
+  assert.equal(finished, false);
+  assert.equal(reviews.length, 2);
+  lastReply.resolve();
+  await failed;
+  assert.equal(pendingCount(records), 4);
+  options.crossReview.requestReview = send;
+  await runDailyGrade(options);
+  assert.equal(decisions.length, 2);
+  assert.deepEqual(reviews.map((r) => r.rule.slice(0, 2)), ["17", "18", "17", "19"]);
+  assert.equal(pendingCount(records), 0);
 });
 
 test("跨卷响应缺漏、重复、非法分数或事务失败，不产生半组写入，后续只补复核", async () => {

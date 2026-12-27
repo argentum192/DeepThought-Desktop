@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest"><strong>下载 Windows x64 便携版</strong></a>
-  · 源码版本 v2.3.0
+  · 源码版本 v2.4.0
   · <a href="docs/guide.md">使用指南</a>
   · <a href="desktop/windows/UPGRADE.md">升级与备份</a>
   · <a href="CHANGELOG.md">更新日志</a>
@@ -41,6 +41,8 @@
 > 阅卷服务在本机运行。使用在线模型时，电脑会将相关试卷图片、题干和评分要求直接发给你选择的服务商，可能产生费用。请先确认学校的数据使用要求，并遮去不需要的姓名、学号等信息。连接测试只使用程序生成的小图。
 
 ## 批完一个班
+
+先试批一页，核对题框或评分表。整卷在「阅卷台」左侧点「并行批阅未评页」，逐空点「连续批阅未评页」。默认并发 3 项，可调为 1～6 项。暂停时会停止派发新页，请等已提交的页面保存完再关闭。详见[整卷连批](docs/guide.md#并行批阅未评页)和[逐空连批](docs/guide.md#连批与跨卷复核)。
 
 ### 整卷阅卷与成绩统计
 
