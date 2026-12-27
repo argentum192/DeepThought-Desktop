@@ -206,6 +206,7 @@ export async function runDailyGrade({
       ? dailyPlan.effectiveMode
       : requestedMode;
   const configVersion = executionPlan?.configVersion || '';
+  const visionStrategy = dailyPlan?.visionStrategy;
   const threshold =
     mode === 'detail'
       ? 0.98
@@ -304,6 +305,7 @@ export async function runDailyGrade({
           image,
           rulesText,
           fixedPositions,
+          ...(visionStrategy ? { visionStrategy } : {}),
           ...(executionPlan
             ? {
                 selectedMode: requestedMode,

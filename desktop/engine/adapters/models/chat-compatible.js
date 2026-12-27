@@ -729,6 +729,7 @@ export async function postChatVisionCompletion({
   maxOutputTokens = 8192,
   reasoning = 'low',
   extraBody = {},
+  allowParameterRetry = true,
 }) {
   const modelId = String(model || '').trim();
   if (!modelId || modelId.length > 200 || /\s/.test(modelId))
@@ -756,7 +757,7 @@ export async function postChatVisionCompletion({
     });
   } catch (err) {
     const fallbackBody =
-      err?.status === 400 && !signal?.aborted
+      allowParameterRetry && err?.status === 400 && !signal?.aborted
         ? stripUnsupportedChatParams(body, err.message)
         : null;
     if (!fallbackBody) throw err;

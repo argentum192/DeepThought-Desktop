@@ -1076,12 +1076,24 @@
               <section id="modePanel" hidden>
                 <h2>批阅模式</h2>
                 <div class="row decision-controls">
-                  <label
+                  <label id="decisionModeLabel"
                     >批阅模式
                     <select id="decisionMode">
                       <option value="detail">精细（默认）</option>
                       <option value="fast">极速</option>
                       <option value="smart">智能</option>
+                    </select></label
+                  >
+                  <label id="visionStrategyLabel" hidden
+                    >精细批阅方案
+                    <select
+                      id="visionStrategy"
+                      aria-describedby="visionStrategyHint"
+                    >
+                      <option value="adaptive">D · 自适应分区（默认）</option>
+                      <option value="transcribe-first">
+                        D+ 精简 · 先转录再判分
+                      </option>
                     </select></label
                   >
                   <label id="thresholdLabel"
@@ -1097,11 +1109,12 @@
                   <span id="modeSwitchNote">仅影响后续批阅，已评页保留</span>
                 </div>
                 <p id="modeHint"></p>
+                <p id="visionStrategyHint" hidden></p>
                 <p id="thresholdReason" class="mode-option-reason" hidden></p>
 
                 <p id="modelInfo"></p>
                 <a href="#settings">模型连接设置</a>
-                <div class="row conflict-settings">
+                <div class="row conflict-settings" id="decisionConflicts">
                   <label id="conflictPolicyLabel"
                     >智能批阅分数冲突
                     <select id="conflictPolicy">

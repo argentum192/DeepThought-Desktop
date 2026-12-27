@@ -156,6 +156,7 @@ export function registerDailyRoutes(
         : 'detail';
     const plan = buildExecutionPlan(config.provider, {
       selectedDailyMode: selectedMode,
+      visionStrategy: body?.visionStrategy,
     });
     checkConfigVersion(body, plan);
     const controller = new AbortController();
@@ -199,11 +200,16 @@ export function registerDailyRoutes(
       }
       const effectiveMode = 'detail';
       const isNewClient =
-        typeof body?.selectedMode === 'string' || body?.enforceLayout === true;
-      const enforceLayout =
-        isNewClient && (plan.isSingleModel || plan.providerKind !== 'google');
+        typeof body?.selectedMode === 'string' ||
+        body?.enforceLayout === true ||
+        (plan.daily.visionStrategy &&
+          (body?.visionStrategy !== undefined ||
+            Array.isArray(body?.image?.sections)));
+      const enforceLayout = Boolean(isNewClient && plan.daily.visionStrategy);
       const blanks = await gradeDailyPage({
         image: body.image,
+        executionPlan: plan,
+        visionStrategy: body.visionStrategy,
         rulesText: body.rulesText,
         fixedPositions: body.fixedPositions === true,
         providerConfig: config.provider,
@@ -225,6 +231,12 @@ export function registerDailyRoutes(
           decisionCalls: 0,
           reviewCalls: 0,
           reviewRequested: 0,
+          ...(plan.daily.visionStrategy
+            ? {
+                visionStrategy: plan.daily.visionStrategy,
+                imageCount: body.image?.sections?.length ?? 1,
+              }
+            : {}),
           provider: plan.providerLabel,
           model,
           layoutChecked: true,

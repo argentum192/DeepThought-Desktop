@@ -1,3 +1,5 @@
+import { shortStrategyLabel } from './vision-strategy.js';
+
 const stages = {
   decision: '快判',
   review: '整页复核',
@@ -43,12 +45,14 @@ export function summarizeUsage(rows) {
   for (const r of rows) {
     const key = [
       r.stage,
+      r.visionStrategy,
       r.provider || (r.google ? 'google' : 'custom'),
       r.model,
     ].join('|');
     if (!groups.has(key))
       groups.set(key, {
         stage: r.stage,
+        ...(r.visionStrategy && { visionStrategy: r.visionStrategy }),
         provider: r.provider || (r.google ? 'google' : 'custom'),
         model: r.model,
         calls: 0,
@@ -130,7 +134,9 @@ export function setupUsage({ $, bind, request, download, getRecords }) {
           : g.model
         : '';
       for (const value of [
-        stages[g.stage] ?? '合计',
+        g.visionStrategy
+          ? shortStrategyLabel(g.visionStrategy)
+          : (stages[g.stage] ?? '合计'),
         modelLabel,
         fmt(g.calls),
         fmt(g.failed),
@@ -170,7 +176,10 @@ export function setupUsage({ $, bind, request, download, getRecords }) {
           new Option(
             new Date(r.started).toLocaleString('zh-CN', { hour12: false }) +
               ' · ' +
-              purposes[r.purpose],
+              purposes[r.purpose] +
+              (r.visionStrategy
+                ? ' · ' + shortStrategyLabel(r.visionStrategy)
+                : ''),
             r.run,
           ),
         );

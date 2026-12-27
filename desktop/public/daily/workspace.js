@@ -1,4 +1,5 @@
 import { MODE_LABELS } from './decision-view.js';
+import { shortStrategyLabel } from './vision-strategy.js';
 import { isQueued } from './cross-review.js';
 
 export const needsTeacher = (b) => b.score == null && !isQueued(b);
@@ -75,6 +76,7 @@ export function createWorkspace({
     trial,
     canTrial,
     thresholdVisible,
+    visionStrategy,
   }) {
     if (page !== lastPage) {
       lastPage = page;
@@ -125,8 +127,10 @@ export function createWorkspace({
     $('tryDecision').hidden = !showTrial;
     $('modeLabel').textContent =
       '批阅设置 · ' +
-      MODE_LABELS[mode] +
-      (mode === 'detail' ? '' : ' ' + threshold.toFixed(2));
+      (visionStrategy
+        ? shortStrategyLabel(visionStrategy)
+        : MODE_LABELS[mode] +
+          (mode === 'detail' ? '' : ' ' + threshold.toFixed(2)));
     $('ruleBadge').textContent = ready ? $('ruleCount').textContent : '待设置';
     $('showRules').classList.toggle('missing', !!page && !ready);
     $('meter').max = pages.length || 1;

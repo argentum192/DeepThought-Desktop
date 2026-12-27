@@ -63,6 +63,14 @@ import {
   isNewMode,
 } from './daily/decision-view.js';
 import { buildExecutionPlan } from './shared/execution-plan.js';
+import { adaptivePageImage } from './daily/adaptive-image.js';
+import {
+  MAX_PAGE_SIDE,
+  TRANSCRIBE_FIRST,
+  normalizeVisionStrategy,
+  shortStrategyLabel,
+  visionStrategyLabel,
+} from './daily/vision-strategy.js';
 
 export function createDailyController({
   getElement: $,
@@ -133,12 +141,18 @@ export function createDailyController({
     });
   }
 
+  const currentVisionStrategy = () =>
+    normalizeVisionStrategy($('visionStrategy')?.value);
+
   function currentExecutionPlan() {
     const cfg = configClient.get() || {};
     const provider = cfg.provider || providerInfo || {};
     return buildExecutionPlan(
       { provider, grading: cfg.grading || {} },
-      { selectedDailyMode: currentMode() },
+      {
+        selectedDailyMode: currentMode(),
+        visionStrategy: currentVisionStrategy(),
+      },
     );
   }
 
@@ -239,6 +253,7 @@ export function createDailyController({
           ...settings,
           positions,
           cropTemplates: crops.prefs,
+          visionStrategy: currentVisionStrategy(),
           conflictPolicy: conflictPolicy(),
           batchSide: $('batchSide').value,
           maskOrder: preferredMaskOrder,
@@ -287,6 +302,9 @@ export function createDailyController({
       $(id).value = prefs[id] ?? $(id).defaultValue ?? '';
     const dp = normalizeDecisionPrefs(prefs.decisionPrefs);
     $('decisionMode').value = dp.mode;
+    if ($('visionStrategy')) {
+      $('visionStrategy').value = normalizeVisionStrategy(prefs.visionStrategy);
+    }
     $('decisionThreshold').value = String(dp.threshold);
     // The template editor shares a global scanner default. A directory with
     // an explicit layout must retain its own page pairing on return.
@@ -325,18 +343,25 @@ export function createDailyController({
     });
     return '/api/folder/image?' + query;
   }
-  async function modelImage(p) {
+  async function modelImage(p, visionStrategy) {
     const response = await fetch(imageUrl(p));
     if (!response.ok) throw new Error((await response.json()).error);
     const bitmap = await createImageBitmap(await response.blob());
     try {
-      const scale = Math.min(1, 3200 / Math.max(bitmap.width, bitmap.height));
+      const scale = Math.min(
+        1,
+        MAX_PAGE_SIDE / Math.max(bitmap.width, bitmap.height),
+      );
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(bitmap.width * scale);
       canvas.height = Math.round(bitmap.height * scale);
-      canvas
-        .getContext('2d')
-        .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const ctx = canvas.getContext('2d');
+      if (visionStrategy) {
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      if (visionStrategy) return adaptivePageImage(canvas);
       return canvas.toDataURL('image/jpeg', 0.92);
     } finally {
       bitmap.close();
@@ -521,8 +546,17 @@ export function createDailyController({
   function needsReview(p) {
     return pageNeedsReview(p, records, positions);
   }
-  function usageText(u) {
+  function usageText(u, visionStrategy) {
     if (!u) return '';
+    if (visionStrategy && u.detailCalls)
+      return (
+        shortStrategyLabel(visionStrategy) +
+        ' · ' +
+        u.pages +
+        ' 页 · ' +
+        u.detailCalls +
+        ' 次请求'
+      );
     if (u.decisionCalls || u.reviewCalls) {
       return (
         '快判调用 ' +
@@ -543,16 +577,19 @@ export function createDailyController({
       trialPreview.pageName === pages[index].name;
     panel.hidden = !visible;
     if (!visible) return;
-    $('trySummary').textContent = trialPreview.detailOnly
-      ? MODE_LABELS[trialPreview.mode] +
-        '（单模型精细试判）· 未保存、不计入进度 · 每页 1 次精细请求'
-      : MODE_LABELS[trialPreview.mode] +
-        '模式试判 · 阈值 ' +
-        trialPreview.threshold +
-        '（未保存、不计入进度） · ' +
-        (trialPreview.summary
-          ? `快判 ${trialPreview.summary.decisionCalls} 次，复核 ${trialPreview.summary.reviewCalls} 次`
-          : '');
+    $('trySummary').textContent = trialPreview.visionStrategy
+      ? visionStrategyLabel(trialPreview.visionStrategy) +
+        ' · 试判 1 次 · 未保存、不计入进度'
+      : trialPreview.detailOnly
+        ? MODE_LABELS[trialPreview.mode] +
+          '（单模型精细试判）· 未保存、不计入进度 · 每页 1 次精细请求'
+        : MODE_LABELS[trialPreview.mode] +
+          '模式试判 · 阈值 ' +
+          trialPreview.threshold +
+          '（未保存、不计入进度） · ' +
+          (trialPreview.summary
+            ? `快判 ${trialPreview.summary.decisionCalls} 次，复核 ${trialPreview.summary.reviewCalls} 次`
+            : '');
     const rows = trialPreview.rows.map((r) => {
       const box = el('div', undefined, 'try-row');
       box.dataset.id = String(r.id);
@@ -752,11 +789,27 @@ export function createDailyController({
     $('prev').disabled = busy || index <= 0;
     $('next').disabled = busy || index >= pages.length - 1;
     $('one').textContent = blanks ? '重评本页' : '批阅本页';
-    $('decisionMode').disabled = busy;
+    const visionStrategy = plan.daily.visionStrategy;
+    const adaptive = Boolean(visionStrategy);
+    $('decisionMode').disabled = busy || adaptive;
+    if ($('visionStrategy')) {
+      $('decisionModeLabel').hidden = adaptive;
+      $('decisionConflicts').hidden = adaptive;
+      $('visionStrategyLabel').hidden = !adaptive;
+      $('visionStrategy').disabled = busy || !adaptive;
+      $('visionStrategyHint').hidden = !adaptive;
+      $('visionStrategyHint').textContent = adaptive
+        ? '按页面字迹和留白自动分区，同页图片一起判分。' +
+          (visionStrategy === TRANSCRIBE_FIRST
+            ? '先照录原笔迹，再对照评分表，可能用时更长。'
+            : '直接对照评分表批阅。') +
+          '此选择保存在当前扫描目录的设置中。'
+        : '';
+    }
     const thresholdApplicable = Boolean(plan.daily.thresholdApplicable);
     $('decisionThreshold').disabled = busy || !thresholdApplicable;
     if ($('thresholdReason')) {
-      $('thresholdReason').hidden = thresholdApplicable;
+      $('thresholdReason').hidden = thresholdApplicable || adaptive;
       $('thresholdReason').textContent = thresholdApplicable
         ? ''
         : '当前模式不使用快判阈值';
@@ -764,7 +817,7 @@ export function createDailyController({
     const conflictApplicable = Boolean(plan.daily.conflictPolicyApplicable);
     $('conflictPolicy').disabled = busy || !conflictApplicable;
     if ($('conflictPolicyReason')) {
-      $('conflictPolicyReason').hidden = conflictApplicable;
+      $('conflictPolicyReason').hidden = conflictApplicable || adaptive;
       $('conflictPolicyReason').textContent = conflictApplicable
         ? ''
         : '当前模式不使用分数冲突设置';
@@ -784,20 +837,19 @@ export function createDailyController({
       (modeModelLabelForPlan(mode, providerInfo || {}, plan) ||
         '请设置视觉模型') +
       ' · ' +
-      (crossSides
-        ? '智能连批 · 同题合并复核'
-        : effectiveMode !== mode
-          ? '实际执行：单模型精细（每页 1 次）'
-          : effectiveMode === 'detail'
-            ? '每页一次精细'
-            : modeCallHint(effectiveMode));
+      (adaptive
+        ? '默认低档推理 · 每页 1 次'
+        : crossSides
+          ? '智能连批 · 同题合并复核'
+          : effectiveMode !== mode
+            ? '实际执行：单模型精细（每页 1 次）'
+            : effectiveMode === 'detail'
+              ? '每页一次精细'
+              : modeCallHint(effectiveMode));
     $('modeSwitchNote').textContent = MODE_SWITCH_NOTE;
     let bannerText = '';
     if ($('singleModelBanner')) {
-      bannerText =
-        plan.daily.notice ||
-        (plan.isSingleModel ? plan.daily.singleModelNotice : '') ||
-        '';
+      bannerText = plan.daily.notice || '';
       $('singleModelBanner').hidden = !bannerText;
       $('singleModelBanner').textContent = bannerText;
     }
@@ -903,6 +955,7 @@ export function createDailyController({
       trial: !$('tryPanel').hidden,
       canTrial,
       thresholdVisible: thresholdApplicable,
+      visionStrategy,
     });
     if (!batchSettledForRedPen()) {
       penCapArmed = false;
@@ -988,7 +1041,7 @@ export function createDailyController({
         decisionPrefs: currentDecisionPrefs(),
         executionPlan: plan,
         repository,
-        loadImage: modelImage,
+        loadImage: (p) => modelImage(p, plan.daily.visionStrategy),
         requestGrade: (payload) => submit('/api/daily/grade', payload),
         requestDecide: (payload) =>
           submit('/api/daily/decide', {
@@ -1009,11 +1062,18 @@ export function createDailyController({
         },
         isStopRequested: () => stop,
       });
-      if (result.usage) $('usageInfo').textContent = usageText(result.usage);
+      if (result.usage)
+        $('usageInfo').textContent = usageText(
+          result.usage,
+          plan.daily.visionStrategy,
+        );
       if (result.message) {
         notice(
-          plan.isSingleModel && result.effectiveMode === 'detail'
-            ? result.message + '（本批按单模型精细，每页 1 次）'
+          plan.daily.visionStrategy && result.effectiveMode === 'detail'
+            ? result.message +
+                '（' +
+                shortStrategyLabel(plan.daily.visionStrategy) +
+                '，每页 1 次）'
             : result.message,
         );
       }
@@ -1053,7 +1113,7 @@ export function createDailyController({
       ? records.get(pageSnapshot.name).map((b) => ({ ...b }))
       : null;
 
-    const image = await modelImage(pageSnapshot);
+    const image = await modelImage(pageSnapshot, plan.daily.visionStrategy);
     if (effectiveMode === 'detail') {
       // Detail trial reuses the fine-grading endpoint with trial metering:
       // read-only on backend, never saved to IndexedDB, never consumes review queue, no fake audit.
@@ -1061,6 +1121,9 @@ export function createDailyController({
         image,
         rulesText,
         fixedPositions: Boolean(sidePositionsSnapshot),
+        ...(plan.daily.visionStrategy
+          ? { visionStrategy: plan.daily.visionStrategy }
+          : {}),
         selectedMode: mode,
         ...(plan.configVersion
           ? { expectedConfigVersion: plan.configVersion }
@@ -1078,13 +1141,18 @@ export function createDailyController({
           pageName: pageSnapshot.name,
           mode,
           threshold: null,
+          visionStrategy: plan.daily.visionStrategy,
           detailOnly: true,
           rows: buildTrialComparison(savedSnapshot, previewBlanks, rulesText),
           summary: res.summary || null,
         };
       }
-      $('usageInfo').textContent =
-        '试判本次：单模型/精细调用 1 次（计入试判用量，未写入正式成绩）';
+      $('usageInfo').textContent = plan.daily.visionStrategy
+        ? shortStrategyLabel(plan.daily.visionStrategy) +
+          ' · ' +
+          (res.summary?.imageCount ?? 1) +
+          ' 张图 · 试判 1 次，未保存'
+        : '试判本次：单模型/精细调用 1 次（计入试判用量，未写入正式成绩）';
     } else {
       const res = await meteredRequest('trial')('/api/daily/decide', {
         image,
@@ -1290,6 +1358,17 @@ export function createDailyController({
       '已切换为' + MODE_LABELS[currentMode()] + '模式。' + MODE_SWITCH_NOTE,
     );
   });
+  if ($('visionStrategy'))
+    bind('visionStrategy', 'change', () => {
+      savePrefs();
+      clearTrialPreview();
+      render();
+      notice(
+        '已切换为 ' +
+          visionStrategyLabel(currentVisionStrategy()) +
+          '。仅影响后续批阅，已评页保留。',
+      );
+    });
   bind('conflictPolicy', 'change', () => {
     savePrefs();
     clearTrialPreview();

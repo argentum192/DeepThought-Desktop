@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/download/v2.2.1/PaperGrader-win-x64-2.2.1.zip"><strong>下载 Windows x64 便携版 · v2.2.1</strong></a>
-  · <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest">最新发布</a>
+  <a href="https://github.com/argentum192/DeepThought-Desktop/releases/latest"><strong>下载 Windows x64 便携版</strong></a>
+  · 源码版本 v2.3.0
   · <a href="docs/guide.md">使用指南</a>
   · <a href="desktop/windows/UPGRADE.md">升级与备份</a>
   · <a href="CHANGELOG.md">更新日志</a>
@@ -32,7 +32,7 @@
 
 ## 第一次使用
 
-1. **解压并启动。** 将便携包完整解压到可写目录，双击 `PaperGrader.exe`。无需安装 Node.js，阅卷窗口会自动打开。[下载 SHA-256 校验文件](https://github.com/argentum192/DeepThought-Desktop/releases/download/v2.2.1/SHA256SUMS.txt) · [校验方法](docs/guide.md#启动与校验)
+1. **解压并启动。** 将便携包完整解压到可写目录，双击 `PaperGrader.exe`。无需安装 Node.js，阅卷窗口会自动打开。[下载 SHA-256 校验文件](https://github.com/argentum192/DeepThought-Desktop/releases/latest/download/SHA256SUMS.txt) · [校验方法](docs/guide.md#启动与校验)
 2. **先看示例。** 在「阅卷台」点「加载示例卷」，即可查看内置的合成化学卷。这一步可以离线完成，无需密钥。
 3. **连接模型。** 打开「设置 → 模型连接」，选择 Google AI Studio、DeepSeek 或自定义 OpenAI 兼容接口，填写密钥并选择支持读图的模型。点「测试模型连接」，通过后点「保存模型配置」。
 4. **试批一题。** 回到「阅卷台」，点「开始阅卷」或按空格键。对照卷面和右侧打分单，试着修改分数，再点「恢复 AI 分」查看原判。
@@ -57,6 +57,8 @@
 1(1) | 2 | 25
 1(2) | 1 | mL
 ```
+
+使用 DeepSeek 等非决策式视觉模型时，逐空批阅默认用 **D 自适应分区**。在「批阅设置」里可以改用 **D+ 精简版**，让模型先照录笔迹再判分。两种方案默认低档推理，每页只发一次请求。使用原生 Gemini Decisions 时，仍可按原配置选择精细、极速或智能。
 
 先点「批阅本页」，核对分数和落笔位置，再点「连续批阅未评页」。批完打开「套印」，点「下载本页校准蒙版」。用同尺寸白纸按 **100% 实际大小** 打印，与原卷叠放检查位置，再放入原卷批量打印。详见[双面进纸与校准](docs/guide.md#原卷套印)。
 

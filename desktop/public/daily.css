@@ -512,6 +512,7 @@
 #first,
 #batchSide,
 #decisionMode,
+#visionStrategy,
 #decisionThreshold {
   margin-left: 5px;
 }

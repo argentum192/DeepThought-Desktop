@@ -1,8 +1,10 @@
 import {
   MODELS,
+  DEFAULT_MODEL_IDS,
   MODELS_BASE,
   isDecisionsModel,
   supportsThinkingLevel,
+  supportsThinkingBudget,
   validateGoogleModels,
 } from '../engine/adapters/models/gemini/config.js';
 import { postJson } from '../engine/adapters/models/gemini/transport.js';
@@ -26,6 +28,8 @@ export async function requestVisionJson({
   schema,
   maxOutputTokens = 4096,
   onGoogleResponse,
+  // Set only by non-Decisions daily plans. A failed attempt is final for this page.
+  singlePassModel,
 }) {
   if (
     !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image || '')
@@ -41,7 +45,11 @@ export async function requestVisionJson({
   if (active === 'google') {
     const apiKey = providerConfig?.googleApiKey?.trim() || '';
     if (!apiKey) throw new Error('请先在设置中配置 Google AI Studio API Key');
-    const models = validateGoogleModels(providerConfig?.googleModels);
+    const models = validateGoogleModels(
+      singlePassModel
+        ? { ...DEFAULT_MODEL_IDS, review: singlePassModel }
+        : providerConfig?.googleModels,
+    );
     const modelId = models.review || MODELS.review.id;
     if (isDecisionsModel(modelId)) {
       throw new Error(
@@ -66,7 +74,11 @@ export async function requestVisionJson({
         },
       ],
       generationConfig: {
-        ...(useThinking ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {}),
+        ...(useThinking
+          ? { thinkingConfig: { thinkingLevel: 'LOW' } }
+          : singlePassModel && supportsThinkingBudget(modelId)
+            ? { thinkingConfig: { thinkingBudget: 512 } }
+            : {}),
         maxOutputTokens,
         responseMimeType: 'application/json',
         responseSchema: schema,
@@ -127,9 +139,10 @@ export async function requestVisionJson({
     }
   }
 
-  const plan = buildExecutionPlan(providerConfig);
   const modelId =
-    plan.capabilities.primaryVisionModel || validated.models.review;
+    singlePassModel ||
+    buildExecutionPlan(providerConfig).capabilities.primaryVisionModel ||
+    validated.models.review;
   if (isDecisionsModel(modelId) && active === 'google') {
     throw new Error(
       `模型（${modelId}）不支持看图生成 JSON，请配置生成式视觉模型`,
@@ -169,6 +182,12 @@ export async function requestVisionJson({
     schema,
     maxOutputTokens,
     reasoning: 'low',
+    allowParameterRetry: !singlePassModel,
+    ...(singlePassModel && {
+      extraBody: isDeepSeekBase(validated.base)
+        ? { thinking: { type: 'enabled' } }
+        : { reasoning_effort: 'low' },
+    }),
   });
   return text;
 }

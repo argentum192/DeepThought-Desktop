@@ -558,6 +558,8 @@ test('single-model /api/daily/grade: 32 blanks -> 31 determined + 1 pending in 1
   assert.equal(r1.json.requestedMode, 'smart');
   assert.equal(r1.json.effectiveMode, 'detail');
   assert.equal(r1.json.summary.detailCalls, 1);
+  assert.equal(r1.json.summary.visionStrategy, 'adaptive');
+  assert.equal(r1.json.summary.imageCount, 1);
   assert.equal(r1.json.summary.decisionCalls, 0);
   const nonNull = r1.json.blanks.filter((b) => b.score !== null);
   const nulls = r1.json.blanks.filter((b) => b.score === null);
@@ -677,6 +679,8 @@ test('single-model /api/daily/grade: 32 blanks -> 31 determined + 1 pending in 1
   const okRow = rows.find((r) => r.businessOk === true);
   assert.ok(okRow, 'has business-valid row');
   assert.equal(okRow.model, 'deepseek-flash');
+  assert.equal(okRow.visionStrategy, 'adaptive');
+  assert.equal(okRow.images, 1);
   assert.equal(okRow.provider, 'api.deepseek.com');
   assert.equal(okRow.cached, 50);
   assert.equal(okRow.output, 60);
@@ -698,11 +702,90 @@ test('single-model /api/daily/grade: 32 blanks -> 31 determined + 1 pending in 1
   void dataDir;
 });
 
+test('HTTP 分区版逐空试判和连批每页仅记一次，拒绝错序和无效方案时不发送图片', async (t) => {
+  const calls = [];
+  const { base } = await startServer(t, {
+    seedConfig: dsSeedConfig({
+      scanner: { folderPath: 'D:/adaptive-synthetic' },
+    }),
+    fetcher: async (_url, init) => {
+      calls.push(JSON.parse(init.body));
+      return chatOk({
+        layout: 'match',
+        blanks: [
+          {
+            id: 'A',
+            score: 1,
+            transcription: 'B',
+            reason: '一致',
+            section: 2,
+            x: 500,
+            y: 500,
+          },
+        ],
+      });
+    },
+  });
+  const sections = ['AAA11', 'BBB22'].map((code, i) => ({
+    top: 180 * i,
+    bottom: 180 * i + 200,
+    left: 20,
+    right: 580,
+    image: createProbePng(code).dataUrl,
+  }));
+  const image = { width: 600, height: 400, sections };
+  const send = (body, purpose = 'trial') =>
+    api(base, '/api/daily/grade', {
+      method: 'POST',
+      headers: {
+        'X-Daily-Run': crypto.randomUUID(),
+        'X-Daily-Purpose': purpose,
+      },
+      body: { image, rulesText: 'A | 1 | B', ...body },
+    });
+  for (const [i, strategy] of ['adaptive', 'transcribe-first'].entries()) {
+    const r = await send(
+      i ? { visionStrategy: strategy, selectedMode: 'smart' } : {},
+      i ? 'batch' : 'trial',
+    );
+    assert.equal(r.status, 200);
+    assert.equal(r.json.summary.imageCount, 2);
+    assert.equal(r.json.summary.detailCalls, 1);
+    assert.equal(r.json.summary.visionStrategy, strategy);
+    assert.deepEqual(
+      r.json.blanks.map((b) => [b.x, b.y]),
+      [[0.5, 0.7]],
+    );
+    assert.equal(calls.length, i + 1);
+    assert.equal(
+      calls[i].messages[0].content.includes('禁止用答案纠正或补全'),
+      i === 1,
+    );
+  }
+  assert.equal((await send({ visionStrategy: 'other' })).status, 400);
+  assert.equal(
+    (await send({ image: { ...image, sections: sections.toReversed() } }))
+      .status,
+    400,
+  );
+  assert.equal(calls.length, 2);
+  const { json } = await api(base, '/api/daily/usage');
+  assert.deepEqual(
+    json.rows.map((r) => [r.purpose, r.visionStrategy, r.images]),
+    [
+      ['trial', 'adaptive', 2],
+      ['batch', 'transcribe-first', 2],
+    ],
+  );
+  assert.ok(!JSON.stringify(json.rows).includes('base64'));
+});
+
 test('runDailyGrade single-model: smart preference runs detail route only, keeps progress on failure, never creates cross review', async () => {
   const plan = {
     configVersion: 'cv-test-1',
     isSingleModel: true,
     daily: {
+      visionStrategy: 'transcribe-first',
       selectedMode: 'smart',
       effectiveMode: 'detail',
       available: true,
@@ -738,6 +821,7 @@ test('runDailyGrade single-model: smart preference runs detail route only, keeps
       loadImage: async (p) => 'img:' + p.name,
       requestGrade: async (payload) => {
         gradePayloads.push(payload);
+        plan.daily.visionStrategy = 'adaptive'; // An in-progress batch keeps its own snapshot.
         if (payload.image === 'img:b.jpg')
           throw new Error('请求频率受限 HTTP 429');
         return { blanks: [{ id: '1', max: 2, score: 2, x: null, y: null }] };
@@ -758,6 +842,10 @@ test('runDailyGrade single-model: smart preference runs detail route only, keeps
   assert.equal(saved.size, 1, 'completed page saved before failure');
   assert.equal(gradePayloads[0].selectedMode, 'smart');
   assert.equal(gradePayloads[0].expectedConfigVersion, 'cv-test-1');
+  assert.deepEqual(
+    gradePayloads.map((p) => p.visionStrategy),
+    ['transcribe-first', 'transcribe-first'],
+  );
 });
 
 test('阅卷台 single-model: AUTO + forceReview + compareAll all yield 1 call/question; evidence gate & self-score threshold hold', async () => {
@@ -1009,6 +1097,7 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   let dsMode = 'ok';
   let upstreamGradeCalls = 0;
   let upstreamDecideCalls = 0;
+  const gradingPrompts = [];
   const dsFetcher = async (url, init) => {
     const u = String(url);
     const body = JSON.parse(init.body || '{}');
@@ -1033,6 +1122,7 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
     }
     if (u.endsWith('/chat/completions')) {
       upstreamGradeCalls++;
+      gradingPrompts.push(body.messages[0].content);
       if (dsMode === 'fail_page') {
         return Response.json(
           { error: { message: 'upstream quota exceeded' } },
@@ -1138,6 +1228,8 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
     3000,
   );
   assert.equal($('decisionMode').value, 'smart');
+  assert.equal($('visionStrategyLabel').hidden, true);
+  assert.equal($('decisionModeLabel').hidden, false);
   assert.equal(
     $('decisionThreshold').disabled,
     false,
@@ -1163,6 +1255,11 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
     /本批使用单模型精细批阅，每页 1 次/,
   );
   assert.equal($('singleModelBanner').textContent, SINGLE_MODEL_DAILY_NOTICE);
+  assert.equal($('visionStrategy').value, 'adaptive');
+  assert.equal($('visionStrategyLabel').hidden, false);
+  assert.equal($('decisionModeLabel').hidden, true);
+  assert.equal($('decisionConflicts').hidden, true);
+  assert.match($('modeLabel').textContent, /D 自适应/);
   assert.equal($('decisionThreshold').disabled, true);
   assert.equal(
     $('decisionThreshold').value,
@@ -1187,6 +1284,8 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   $('tryDecision').dispatch('click');
   await waitForCondition(() => !$('tryPanel').hidden, '试判预览出现', 3000);
   assert.equal(upstreamGradeCalls, 1);
+  assert.match($('trySummary').textContent, /D · 自适应分区/);
+  assert.doesNotMatch(gradingPrompts[0], /禁止用答案纠正或补全/);
   assert.equal(upstreamDecideCalls, 0);
   assert.ok(
     $('tryResults').children.length >= 4 ||
@@ -1202,8 +1301,17 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   );
   assert.match($('notice').textContent, /未保存/);
 
-  $('closeTry').dispatch('click');
-  await waitForCondition(() => $('tryPanel').hidden, '关闭试判', 2000);
+  $('visionStrategy').value = 'transcribe-first';
+  $('visionStrategy').dispatch('change');
+  await waitForCondition(
+    () => $('tryPanel').hidden,
+    '切换方案关闭旧试判',
+    2000,
+  );
+  assert.match($('modeLabel').textContent, /D\+ 精简/);
+  const savedPrefs = JSON.parse(localStorage.getItem(buildPrefsKey(folder)));
+  assert.equal(savedPrefs.visionStrategy, 'transcribe-first');
+  assert.equal(savedPrefs.decisionPrefs.mode, 'smart');
 
   // 2. Batch: selected smart -> all 3 pages go via /api/daily/grade once per page.
   upstreamGradeCalls = 0;
@@ -1228,6 +1336,9 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
     0,
     'never calls Decisions API in single-model',
   );
+  assert.equal(gradingPrompts.length, 4);
+  for (const prompt of gradingPrompts.slice(1))
+    assert.match(prompt, /禁止用答案纠正或补全/);
   assert.equal(
     upstreamGradeCalls,
     3,
@@ -1270,6 +1381,11 @@ test('frontend daily.js end-to-end with real HTTP server: smart -> single model 
   );
   assert.equal($('decisionMode').value, 'smart');
   assert.equal($('decisionThreshold').disabled, false);
+  assert.equal($('decisionModeLabel').hidden, false);
+  assert.equal($('decisionConflicts').hidden, false);
+  assert.equal($('visionStrategyLabel').hidden, true);
+  assert.equal($('decisionThreshold').value, '0.91');
+  assert.equal($('visionStrategy').value, 'transcribe-first');
 
   void app;
   void repo;

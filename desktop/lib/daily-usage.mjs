@@ -159,6 +159,7 @@ export function createDailyUsage(root) {
     const provider = config.provider;
     const plan = buildExecutionPlan(provider, {
       selectedDailyMode: body?.selectedMode || body?.mode || 'detail',
+      visionStrategy: body?.visionStrategy,
     });
     const providerTag =
       provider.active === 'google'
@@ -183,11 +184,14 @@ export function createDailyUsage(root) {
             : kind;
       const slot = decision ? 'decision' : 'review';
       const bodyModel = extractModelFromInit(init);
+      const strategy = kind === 'grade' && plan.daily.visionStrategy;
       const model = google
         ? normalizeGoogleModelId(
             (decision
               ? provider.googleModels?.decision
-              : bodyModel || provider.googleModels?.[slot]) || MODELS[slot].id,
+              : bodyModel ||
+                (strategy && plan.capabilities.primaryVisionModel) ||
+                provider.googleModels?.[slot]) || MODELS[slot].id,
           )
         : bodyModel || plan.capabilities.primaryVisionModel || 'custom';
       const started = Date.now();
@@ -210,6 +214,7 @@ export function createDailyUsage(root) {
           run,
           purpose,
           stage,
+          ...(strategy ? { visionStrategy: strategy } : {}),
           started,
           ms: Date.now() - started,
           provider: providerTag,
@@ -219,13 +224,15 @@ export function createDailyUsage(root) {
           side: ['front', 'back'].includes(body?.side) ? body.side : null,
           images:
             extractActualCount(init) ??
-            (kind === 'crops'
-              ? (body?.items?.length ?? 1)
-              : kind === 'prepare'
-                ? body?.singleSide
-                  ? 2
-                  : 3
-                : 1),
+            (strategy
+              ? (body?.image?.sections?.length ?? 1)
+              : kind === 'crops'
+                ? (body?.items?.length ?? 1)
+                : kind === 'prepare'
+                  ? body?.singleSide
+                    ? 2
+                    : 3
+                  : 1),
           policyVersion: plan.policyVersion,
           configVersion: computeExecutionConfigVersion(provider),
           ...tokens,

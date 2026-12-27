@@ -1,7 +1,7 @@
 # 纸质试卷辅助阅卷台（Windows 原生桌面版）开发与架构文档
 
 **文档更新日期**：2026-12-26（成绩保护、配对检查与导出统计）
-**适用版本**：Desktop `2.2.1`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
+**适用版本**：Desktop `2.3.0`（版本来源为 `desktop/lib/version.mjs` 的 `DESKTOP_VERSION`）
 **文档用途**：面向后续开发者与编程代理，记录原生 Windows 运行架构、模块边界、接口契约、构建打包、数据升级与验收状态。
 
 > **验证状态声明**：代码、单元/集成测试、便携包构建与“外部中文空格目录解包 + 空 PATH 用包内运行时离线验证”均在开发机完成；干净 Windows x64 机器上的 M11–M16 手测属于可选强化验收（见 9.2 节），如实记录状态、不以开发机结果冒充干净机结论即可。
@@ -189,7 +189,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 - **入口 `public/daily.js`**：只保留 DOM 事件绑定、列表/打分面板渲染、原图加载与 `modelImage` 缩放转换、Blob 下载与 iframe 打印预览绑定，以及页面内状态（当前目录、`pages`、当前下标、`busy`/`stop`、`placing`、内存 `records` 与 `positions`）。
 - **存储 `public/daily/repository.js`**：库名 `paper-grader-daily`、版本 `1`、对象仓库 `pages`；主键严格为 `[folder, page.name, page.size, page.mtimeMs, page.side, rulesText.trim()]`，偏好键严格为 `'daily:settings:' + folder`。开始读写时立即快照主键副本（绝不 `await` 后从 DOM 重取）；`saveRecord` 只在事务 `oncomplete` 后 resolve，`onabort` 拒绝；`savePageRecord` 在写库成功后才更新内存 `Map`，失败保留旧内存结果并由 UI 显示错误原因。
-- **批次 `public/daily/batch.js`**：批量只选未评页、单页重评先 `confirm` 是否覆盖人工校正；规则在开始前校验；精细（默认）每页只发一次 `/api/daily/grade` 复核视觉请求（`fixedPositions` 随预设位置传入，载荷保持 `{image, rulesText, fixedPositions}`），失败不自动升级或切换模型、不继续后续页；先写 IndexedDB 成功再写内存结果；暂停标志在当前页保存后才检查（当前页提交后暂停），刷新后按未完成页续批。
+- **批次 `public/daily/batch.js`** 在开始时固定模式、方案、规则、位置和模型配置版本。批量只选未评页，单页重评需确认覆盖人工校正。精细批阅每页发一次 `/api/daily/grade`，失败暂停，先写 IndexedDB 成功再更新内存。暂停在当前页提交后生效，刷新后可按未完成页续批。
 - **Decisions 规则与视图纯模块**：`public/daily/decision-rules.js` 被浏览器与后端共用（只依赖 `parseRules`），提供 `parseDecisionRules`（保留原 `id/max/answer`/`line`，解析第三栏 `【分档=…】` 并拒绝坏分档，错误带 `statusCode:400`）、阈值校验（`0.50–0.99`，默认 `0.98`，比较用原始数值 `>=`）及 `createDecisionQuestionPlan`（生成 `b001…b150` 题键，`Map` 映射到规则、行号、允许选项与 `scoreByChoice`，支持 `__proto__` 等原始空号）。`public/daily/decision-view.js` 提供纯展示派生（`modeCallHint`、`decisionAvailability`（基于 `GET /api/config` 公开字段）、`blankAuditText`（冲突格式含 `0` 候选）、`transcriptionDisplay`（`未转录`/`无法辨认`）、`scoreSourceLabel`（读各空 `audit`，区分 `scoreEdited` 与 `moved`）、`scoreSubtotalText`/`pairTotalText`、`buildTrialComparison`、`ruleScalePreviewText`）。
 - **原生传输与单页编排**：`lib/daily-decisions.mjs` 解析 PNG/JPEG/WebP Data URL（保留真实 MIME、去前缀），`buildDailyDecisionsRequest` 用单张共享图片（`resolution:'high'`）构造 `DECISIONS_URL` 原生 `choice` 多问题请求（`layout` + `b001…b150`，最多 151 问）；`validateDailyDecisionsResponse` 严格校验自有键集合、`type:'choice'`、选项归属、概率 `[0,1]` 与三项容差（和 `0.02`、top-1 `0.001`、置信度 `0.02`）；`postDailyDecisions` 复用 `postJson`（`MODELS.decision.timeoutMs` 与代理 fetcher），错误统一经 `upstreamStageError` 输出不含密钥/请求体/上游原文的安全消息（`502`/`504`）。`lib/daily-decision-grade.mjs` 的 `gradeDailyDecisionPage` 先参数 400 再配置 409（Google、`googleApiKey` 非空、`isDecisionsModel(decision)`，`smart` 预检 `review` 非 Decisions），快判 1 次后先做 `layout === 'match'` 且置信度过阈值（否则 `422`），极速按阈值直接采用/转人工，智能把 `partial`/`unknown` 与低置信数值空的原 `line` 合并成子集 `rulesText` 调一次 `gradeDailyPage(..., fixedPositions:true, reviewHint)`。`daily-grade.mjs` 的 `gradeDailyPage` 新增可选 `reviewHint`（仅追加到 `systemPrompt`，`userPrompt` 仍为 `JSON.stringify(parseRules(...))` 规则子集，旧调用不传时提示与输出完全不变），`normalizeDailyResult` 额外显式拒绝重复 `id`。合并严格按 `-1`→`off_grid`→`conflict`→`reviewed` 顺序；返回 `{ blanks, summary }`，每空 `x/y` 为 `null`（位置由前端套用）、带 `audit`（`v,mode,threshold,decisionModel,choice,candidateScore,confidence,reviewModel,reviewScore,route,reasonCode`），后端无状态不写 `history.json`/成绩 JSON。
 - **路由与前端契约**：`lib/http/routes/daily.mjs` 在 `registerDailyRoutes` 单独注册 `POST /api/daily/decide`，旧 `/prepare`、`/grade` 路由与错误状态码不变（旧非法规则/结果仍为 `500`）。`batch.js` 的 `runDailyGrade` 新增可选 `decisionPrefs` 与 `requestDecide`，异步前快照目录、规则、模式、阈值与位置，新模式响应先经 `validatePageBlanksResponse` 校验条数/ID/分数/audit 再 `applyFixedPositions` 后一次 `saveRecord` 事务提交；`output.js` 的 `positionBlanks`/`buildPresetFromBlanks` 只认自有 `[0,1]` 坐标点并保持 `moved` 优先，区分 `pageNeedsScoreReview` 与 `pageNeedsPositionReview`（可重叠），CSV 维持 12 列 BOM 与「未完成」规则。
@@ -218,7 +218,7 @@ A00–A08 在 `app.js` 外围抽离保护模块，B01–B08 继续抽离前端�
 
 | 方法                  | 路径                                     | 用途                                | 关键请求 / 响应                                                                                                                                                                                                                                   |
 | --------------------- | ---------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.2.1', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
+| `GET`                 | `/api/health`                            | 健康检查                            | `{ ok: true, app: 'gemini-paper-grader-desktop', version: '2.3.0', platform: 'win32' }`（`isWsl` 字段已移除）                                                                                                                                     |
 | `GET`                 | `/api/task-packs`                        | 内置专用规则包                      | `{ taskPacks: [...] }`（含 `chemistry-18-4`）                                                                                                                                                                                                     |
 | `GET`                 | `/api/samples` 与 `/api/samples/:id`     | 内置合成示例                        | 列表 3 个固定 ID；返回 `image/png` 二进制                                                                                                                                                                                                         |
 | `GET`                 | `/api/folder/files`                      | 列出扫描文件夹图片                  | `?path=&sort=` → `{ configured, missing, displayPath, folderName, totalCount, unsupportedCount, files[] }`；旧非 Windows 残留路径返回 `missing:true, legacyPathInvalid:true`                                                                      |
@@ -346,7 +346,7 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 
 ### 9.2 M11–M16 干净机验收参考清单（个人项目非发布硬门禁）
 
-本项目由个人独立维护，**2.2.1 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
+本项目由个人独立维护，**2.3.0 版本发布以 `npm test`（默认测试集）、针对性 `test:e2e` / 解压包离线验证与真实浏览器冒烟通过为准**，不要求完成下列全量人工表格。M11–M16 保留作为面向大规模公开分发或陌生用户反馈问题时的**可选强化验收清单**；如执行，应在未启用外部子系统、无系统 Node/npm 的标准用户干净 Windows x64 机器上使用最终解压 ZIP 实测：
 
 | 编号 | 干净机验收重点                                                                                                                                                       | 当前状态                                                                                                                                      |
 | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -374,19 +374,28 @@ npm run test:all        # 运行全部测试（前置条件同 test:e2e）
 
 ### 10.1 模块与职责边界
 
-- **共用执行计划**：`public/shared/execution-plan.js`（纯模块、无 DOM/Node 依赖、前后端同构）导出 `buildExecutionPlan(providerOrConfig, { selectedDailyMode })` 与 `computeExecutionConfigVersion(provider)`。把供应商（`providerKind`：`google`/`deepseek`/`custom`）、模型能力（原生 Decisions 数、可用生成式视觉模型去重数、纯文本模型、读图测试失败的未知模型）与批阅方式分开。输出同时包含 `selectedMode`（用户所选）与 `effectiveMode`（本批实际执行）、可用/禁用模式原因、`daily` 调用次数与跨卷权限、`paper.strategy`（`native-routing` / `single-model` / `multi-generative` / `decisions-only` / `unavailable`）以及两行 `badgeLines` 摘要和 `configVersion`。
+- **共用执行计划**：`public/shared/execution-plan.js`（纯模块、无 DOM/Node 依赖、前后端同构）导出 `buildExecutionPlan(providerOrConfig, { selectedDailyMode, visionStrategy })` 与 `computeExecutionConfigVersion(provider)`。把供应商（`providerKind`：`google`/`deepseek`/`custom`）、模型能力（原生 Decisions 数、可用生成式视觉模型去重数、纯文本模型、读图测试失败的未知模型）与批阅方式分开。输出同时包含 `selectedMode`（用户所选）与 `effectiveMode`（本批实际执行）、可用/禁用模式原因、`daily` 调用次数与跨卷权限、`paper.strategy`（`native-routing` / `single-model` / `multi-generative` / `decisions-only` / `unavailable`）以及两行 `badgeLines` 摘要和 `configVersion`。
 - **单模型去重与兼容**：`validateProfile`（`chat-compatible.js`）允许部分空槽（全空报错），仅一个非空槽或去重后仅一个模型（含显式 `singleModel: true`）时写入 `singleModel: true` 并把所有槽临时映射到同一主模型（旧接口读取 `models.review` 等字段不报错，但执行计划禁止据此启动额外阶段）。显式 `googleModels` 中的空串视为清空槽，仅在 `googleModels` 整体缺省（未经 `mergeConfig` 的旧直接调用）时使用 Google 默认三模型。已知视觉模型（Flash 家族、Google 生成式模型）不会因一次探针波动被拉黑；未知/自定义别名读图测试失败后才按缺少能力处理。
 - **存储与脱敏**：`customProfiles` 持久化 `singleModel` 与 `settingsMode`（`simple`/`advanced`）；`provider.modelChecks` 只持久化白名单字段 `{ ok, code: ok|auth|no_vision|format, at }`（不存上游原文、不存密钥），`publicConfig` 增加 `modelChecks`，`GET/POST /api/config` 响应额外带 `executionPlan` 与 `configVersion`，明文密钥与密钥 Map 不回显。旧 `https://api.deepseek.com/v1` 与新 `https://api.deepseek.com` 各自作为独立 profile 与 `customKeys` 键共存。
 
 ### 10.2 统一视觉请求与合成图探针
 
-- `chat-compatible.js` 的 `postChatVisionCompletion` / `buildChatVisionRequestBody` 统一构造 OpenAI 兼容多模态消息（`response_format: {type:'json_object'}`，system 提示附 JSON Schema 与 `schemaExample` 示例），DeepSeek 常规 `reasoning_effort: 'low'`（复杂终审 `high`）、探针 `thinking: {type:'disabled'}`；请求体附带 `detail: 'high'` 内联图，逐图标签紧跟对应图片。参数不被接受（400 且命中参数名）时在**同一端点同一模型**下去掉 `response_format`/`thinking`/`reasoning_effort` 重试一次，绝不换模型或换供应商。只解析 `message.content` 最终正文（剥离 `<think>` 标签与外层代码块），绝不读取 `reasoning_content`。
+- `chat-compatible.js` 的 `postChatVisionCompletion` / `buildChatVisionRequestBody` 统一构造 OpenAI 兼容多模态消息（`response_format: {type:'json_object'}`，system 提示附 JSON Schema 与 `schemaExample` 示例），DeepSeek 常规 `reasoning_effort: 'low'`（复杂终审 `high`）、探针 `thinking: {type:'disabled'}`；请求体附带 `detail: 'high'` 内联图，逐图标签紧跟对应图片。D 和 D+ 精简关闭参数重试。其他入口遇到参数不被接受（400 且命中参数名）时在**同一端点同一模型**下去掉 `response_format`/`thinking`/`reasoning_effort` 重试一次，绝不换模型或换供应商。只解析 `message.content` 最终正文（剥离 `<think>` 标签与外层代码块），绝不读取 `reasoning_content`。
 - 限额与结构拦截在发送前完成：单图解码后 ≤32 MiB、编码后 JSON 请求体 ≤48 MiB、单边像素（本地解析 PNG/JPEG/WebP 尺寸头）≤8192（≥15 图时 ≤4096）；非 PNG/JPEG/WebP 直接拒绝。返回后检查 `finish_reason`（DeepSeek 必须 `'stop'`；任何 `length` 截断拒绝）、正文非空。`LAYOUT_MISMATCH` 等业务错误带 `code`（`handleHttpError` 输出白名单大写 `code` 字段）。
 - `lib/model-probe.mjs` 用 5×7 点阵字体在 560×200 画布绘制 5 位无歧义随机短码，本地 `zlib` 编码为 PNG。`/api/provider/test` 默认（带 `vision:true` 或 `target` 时）对去重后的目标模型逐个探针并保存 `modelChecks`；不带参数的旧调用保持「3 阶段文本连接成功」响应格式不变。
 
 ### 10.3 逐空与阅卷台路径、配置版本与用量
 
-- 逐空 `/api/daily/grade` 对传 `selectedMode`（或 `enforceLayout:true`）的新客户端返回 `{ blanks, requestedMode, selectedMode, effectiveMode, summary }` 并启用版面强校验与本地分档门控；不传 `selectedMode` 的旧客户端响应仍为精确 `{ blanks }`。`runDailyGrade` 接收 `executionPlan`，按 `effectiveMode` 做规则校验、选择 `requestGrade` 还是 `requestDecide` 及是否建 `crossReview`，所以选智能 + 单模型时整批只发 `/api/daily/grade`。试判在精细/单模型下同样走 `/api/daily/grade`（只读对照、不保存、不加假 `audit`）。
+- 逐空 `/api/daily/grade` 对携带 `selectedMode`、`enforceLayout:true` 或使用新分区协议的客户端返回 `{ blanks, requestedMode, selectedMode, effectiveMode, summary }`。非 Decisions 模型校验版面与本地分档。旧客户端只传整图和原字段时仍返回 `{ blanks }`。`runDailyGrade` 根据 `effectiveMode` 选择 `requestGrade` 或 `requestDecide` 及是否建 `crossReview`。试判只作对照，不保存成绩。
+
+#### 非 Decisions 逐空方案
+
+- 共用执行计划仅在未使用原生 Decisions 且有可用生成式视觉模型时给出 `daily.visionStrategy`。扫描目录偏好 `adaptive` 对应 D，`transcribe-first` 对应 D+ 精简。旧目录默认 D。切换方案不改成绩主键、快判配置或阅卷台策略。开始连批时锁定方案，服务端以自身模型配置核验请求。
+- `public/daily/adaptive-layout.js` 只使用缩放后页面像素，依据连通域字高、墨迹密度和行间留白确定分区和重叠。`adaptive-image.js` 保留整图 Data URL 或生成 `image = { width, height, sections: [{ left, right, top, bottom, image }] }`。坐标使用像素，右、下边界不含端点。多图共 2–4 张，按上到下排列，不重复附整图。PNG 超出本地预算时在发送前改用高质量 JPEG。
+- `lib/daily-page-sections.mjs` 在请求前检查边界、顺序、覆盖连续性和图片尺寸。按空号去重，空号重复或不完整时整页不提交。预设落笔时模型只返回分数、转录和理由。多图自动定位时用从 1 起的 `section` 和分区内 0–1000 的 `x,y` 反算原页位置。无法定位时用 `-1,-1`，保留合法分数。
+- `lib/daily-grade.mjs` 对 D+ 精简追加简短转录指令，并把 `transcription` 排在 `score` 前。两个方案都只调用一次主模型。DeepSeek 显式启用推理，兼容接口使用 `reasoning_effort: low`。支持分级的 Gemini 用 LOW，支持预算的 Gemini 2.5 用 512。请求失败交由用户重试。用量和响应摘要保留方案名及图片数，分区数不计作请求数。
+
+#### 其他路径与记录
 - 单模型批次中遗留的 `isQueued` 跨卷空保持 `score:null` 与 `pendingReview` 原状态、不计入完成页，前端展示「切回原配置继续」（切回 Google 原生并沿用智能续跑）与「转人工」（本地事务移出队列、分数仍为 `null` 待教师定分），绝不把原裁片发给新供应商。
 - 阅卷台 `gradeSingleQuestion` 按 `plan.paper.strategy` 分流：单模型仅调用一次 `primary` 并用 `policy.singleModelOutcome` 判定；多生成式模型用互不相同的 primary/review/carbon 提供器，无独立碳审模型时分歧直接 `human`；`native-routing` 保留原策略并在碳审/复核模型与上游相同时拒绝冒充独立终审。前端结果卡用 `executionStrategy === 'single-model'` 渲染「单模型判分 / 待教师确认」、禁用对照按钮并显示「主评试判」。
 - 批次配置锁定：`runDailyGrade` 快照单次批次的 `configVersion` 放入每页请求的 `expectedConfigVersion`，后端 `checkConfigVersion` 不一致即抛 `409 code='CONFIG_CHANGED'` 暂停；`run-session.js` 支持注入 `getExpectedConfigVersion`（`app/grading-pipeline.js` 注入实时 `state.config.configVersion`）。失败不自动换模型、不判 0，已完成页已写入 IndexedDB，重新点「连续批阅未评页」即可续批重试。

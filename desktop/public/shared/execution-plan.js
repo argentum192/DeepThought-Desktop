@@ -1,7 +1,9 @@
 // Pure capability & execution-plan derivation shared by backend routes and browser UI.
 // No DOM, storage, network or Node imports. Secrets never enter fingerprints or returned objects.
 
-export const EXECUTION_POLICY_VERSION = 'single-model-2026-12-25';
+import { normalizeVisionStrategy } from '../daily/vision-strategy.js';
+
+export const EXECUTION_POLICY_VERSION = 'adaptive-page-2026-12-27';
 export const DEEPSEEK_OFFICIAL_BASE = 'https://api.deepseek.com';
 export const DEEPSEEK_LEGACY_BASE = 'https://api.deepseek.com/v1';
 export const DEEPSEEK_DEFAULT_MODEL = 'deepseek-flash';
@@ -156,7 +158,7 @@ function checkFailed(modelChecks, base, model) {
 /**
  * Analyze provider configuration into a single execution plan.
  * Accepts a full config object ({provider, grading}) or a provider object directly.
- * options: { selectedDailyMode?: 'detail'|'fast'|'smart', visionChecks?: object, trialMode?: boolean }
+ * options: { selectedDailyMode?: 'detail'|'fast'|'smart', visionStrategy?: string, visionChecks?: object, trialMode?: boolean }
  */
 export function buildExecutionPlan(configOrProvider, options = {}) {
   const root = configOrProvider || {};
@@ -579,6 +581,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
     plan.capabilities.primaryVisionModel = modelId;
     const fellBack = selectedMode !== 'detail';
     plan.daily = {
+      visionStrategy: normalizeVisionStrategy(options.visionStrategy),
       selectedMode,
       requestedMode: selectedMode,
       effectiveMode: 'detail',
@@ -659,6 +662,7 @@ export function buildExecutionPlan(configOrProvider, options = {}) {
 
     const fellBack = selectedMode !== 'detail';
     plan.daily = {
+      visionStrategy: normalizeVisionStrategy(options.visionStrategy),
       selectedMode,
       requestedMode: selectedMode,
       effectiveMode: 'detail',
